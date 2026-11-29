@@ -136,6 +136,7 @@
 
     // AI分析・明細・利用ログ
     aiTargetMonth: document.getElementById("ai-target-month"),
+    aiCardType: document.getElementById("ai-card-type"),
     aiImageInput: document.getElementById("ai-image-input"),
     btnAiSelectImages: document.getElementById("btn-ai-select-images"),
     btnAiClearImages: document.getElementById("btn-ai-clear-images"),
@@ -149,8 +150,10 @@
     aiAnalysisSummary: document.getElementById("ai-analysis-summary"),
     aiNextGoal: document.getElementById("ai-next-goal"),
     btnSaveAiReport: document.getElementById("btn-save-ai-report"),
-    aiCardItemsCount: document.getElementById("ai-card-items-count"),
-    aiCardItemsTbody: document.getElementById("ai-card-items-tbody"),
+    aiRakutenItemsCount: document.getElementById("ai-rakuten-items-count"),
+    aiRakutenItemsTbody: document.getElementById("ai-rakuten-items-tbody"),
+    aiPaypayItemsCount: document.getElementById("ai-paypay-items-count"),
+    aiPaypayItemsTbody: document.getElementById("ai-paypay-items-tbody"),
     aiLogCount: document.getElementById("ai-log-count"),
     aiLogTokens: document.getElementById("ai-log-tokens"),
     aiLogUsd: document.getElementById("ai-log-usd"),
@@ -960,20 +963,19 @@
     el.aiNextGoal.value = report?.next_month_goal || "";
     el.btnApplyCardTotals.hidden = rakutenTotal === 0 && paypayTotal === 0;
 
-    el.aiCardItemsCount.textContent = `${items.length}件`;
-    el.aiCardItemsTbody.innerHTML = "";
-    if (items.length === 0) {
-      el.aiCardItemsTbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;">${targetMonth} のカード明細はまだありません</td></tr>`;
-    } else {
-      items.forEach((item) => {
+    const rakutenItems = items.filter((it) => (it.card || "").includes("楽天"));
+    const paypayItems = items.filter((it) => (it.card || "").toLowerCase().includes("paypay"));
+
+    const renderCardItemsTable = (tbodyEl, countEl, list, cardName) => {
+      countEl.textContent = `${list.length}件`;
+      tbodyEl.innerHTML = "";
+      if (list.length === 0) {
+        tbodyEl.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#64748b;">${targetMonth} の${cardName}明細はまだありません</td></tr>`;
+        return;
+      }
+      list.forEach((item) => {
         const tr = document.createElement("tr");
-        const cells = [
-          item.date || "-",
-          item.card || "-",
-          item.merchant || "-",
-          item.category || "-",
-        ];
-        cells.forEach((txt) => {
+        [item.date || "-", item.merchant || "-", item.category || "-"].forEach((txt) => {
           const td = document.createElement("td");
           td.textContent = txt;
           tr.appendChild(td);
@@ -982,9 +984,12 @@
         amtTd.className = "num expense";
         amtTd.textContent = formatYen(item.amount || 0);
         tr.appendChild(amtTd);
-        el.aiCardItemsTbody.appendChild(tr);
+        tbodyEl.appendChild(tr);
       });
-    }
+    };
+
+    renderCardItemsTable(el.aiRakutenItemsTbody, el.aiRakutenItemsCount, rakutenItems, "楽天カード");
+    renderCardItemsTable(el.aiPaypayItemsTbody, el.aiPaypayItemsCount, paypayItems, "PayPayカード");
 
     // 今月のAPI利用ログ集計
     const currentYm = getTodayString().slice(0, 7);
@@ -1120,9 +1125,11 @@
     el.aiStatusMsg.textContent = "Gemini AI が明細と家計データを解析中である...少々待つのだ！";
 
     try {
+      const cardHint = el.aiCardType.value || "auto";
       const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
         body: {
           month,
+          cardHint,
           images: selectedAiImages.map((i) => ({ mimeType: i.mimeType, base64: i.base64 })),
           monthlyRecord,
           dailySummary,

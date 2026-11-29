@@ -7,13 +7,13 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>長期家計分析・資産推移Webアプリ</title>
-  <link rel="stylesheet" href="style.css?v=20261129-5">
+  <link rel="stylesheet" href="style.css?v=20261129-6">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- Supabase 接続設定 -->
-  <script src="config.js?v=20261129-5"></script>
+  <script src="config.js?v=20261129-6"></script>
 </head>
 <body>
   <!-- ヘッダー -->
@@ -408,6 +408,14 @@
           <p class="help-text" style="margin-bottom: 12px;">
             楽天カード・PayPayカードの明細スクリーンショットを選んでボタンを押すと、Gemini API が明細・今月の振り返り・来月の目標を自動作成します（画像なしでも今月の収支・毎日記録だけで分析できます）。
           </p>
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label for="ai-card-type">対象カード（登録時の指定）</label>
+            <select id="ai-card-type" style="padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.95rem; background: #fff;">
+              <option value="auto">自動判定（画像内のロゴや店名からAIが判別）</option>
+              <option value="rakuten">楽天カード（PayPay分を残して楽天だけ更新）</option>
+              <option value="paypay">PayPayカード（楽天分を残してPayPayだけ更新）</option>
+            </select>
+          </div>
           <div class="ai-upload-area">
             <input type="file" id="ai-image-input" accept="image/*" multiple hidden>
             <button type="button" class="btn btn-outline" id="btn-ai-select-images">📷 明細スクショを選ぶ（複数可）</button>
@@ -449,24 +457,43 @@
           </div>
         </div>
 
-        <!-- 読み取ったカード利用明細 -->
+        <!-- 読み取ったカード利用明細（楽天カード / PayPayカード別） -->
         <div class="card">
           <div class="card-header">
-            <h3>💳 読み取ったカード利用明細</h3>
-            <span class="record-count" id="ai-card-items-count">0件</span>
+            <h3>💳 楽天カード利用明細</h3>
+            <span class="record-count" id="ai-rakuten-items-count">0件</span>
           </div>
           <div class="table-responsive">
             <table class="data-table">
               <thead>
                 <tr>
                   <th>日付</th>
-                  <th>カード</th>
                   <th>利用店名・内容</th>
                   <th>カテゴリ</th>
                   <th class="num">金額</th>
                 </tr>
               </thead>
-              <tbody id="ai-card-items-tbody"></tbody>
+              <tbody id="ai-rakuten-items-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>💳 PayPayカード利用明細</h3>
+            <span class="record-count" id="ai-paypay-items-count">0件</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>日付</th>
+                  <th>利用店名・内容</th>
+                  <th>カテゴリ</th>
+                  <th class="num">金額</th>
+                </tr>
+              </thead>
+              <tbody id="ai-paypay-items-tbody"></tbody>
             </table>
           </div>
         </div>
@@ -588,6 +615,6 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261129-5"></script>
+  <script src="app.js?v=20261129-6"></script>
 </body>
 </html>

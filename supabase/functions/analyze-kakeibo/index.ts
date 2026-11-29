@@ -59,11 +59,21 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json();
-    const { month, images = [], monthlyRecord = null, dailySummary = null } = body;
+    const { month, images = [], monthlyRecord = null, dailySummary = null, cardHint = "auto" } = body;
+
+    const cardInstruction =
+      cardHint === "rakuten"
+        ? "ユーザーが「楽天カード」と指定しています。読み取った明細の card はすべて「楽天カード」にしてください。"
+        : cardHint === "paypay"
+        ? "ユーザーが「PayPayカード」と指定しています。読み取った明細の card はすべて「PayPayカード」にしてください。"
+        : "画像の画面デザイン・色・ロゴ・アプリ名・利用先（例: 楽天ペイや楽天関連があれば「楽天カード」、PayPay保険やPayPay関連があれば「PayPayカード」）から各明細のカードを自動判定してください。";
 
     const systemPrompt = `
 あなたは節約と家計管理をサポートする優秀な家計アナリストです。
 ユーザーから提供される「${month} の家計データ（月次・日次）」と「クレジットカード明細のスクリーンショット画像（任意）」を読み取り、以下のJSON形式のみを出力してください。
+
+【カード種別の判定ルール】
+- ${cardInstruction}
 
 【家計の前提ルール】
 - 想定手取り基準: 170,000円（基本生活費・固定費計 129,865円 + カード通常枠 42,000円 = 171,865円）
@@ -89,6 +99,7 @@ Deno.serve(async (req) => {
 
     const userText = `
 対象月: ${month}
+カード指定: ${cardHint}
 月次データ: ${JSON.stringify(monthlyRecord)}
 日次記録サマリー: ${JSON.stringify(dailySummary)}
 添付画像枚数: ${images.length}枚
@@ -166,13 +177,50 @@ Deno.serve(async (req) => {
       return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
     };
 
+    // 既存レポートがあれば取得し、片方のカード指定時はもう片方のカード明細を残す
+    const { data: existingReport } = await supabaseClient
+      .from("ai_reports")
+      .select("rakuten_total, paypay_total, card_items")
+      .eq("user_id", user.id)
+      .eq("month", month)
+      .maybeSingle();
+
+    const existingItems = Array.isArray(existingReport?.card_items)
+      ? (existingReport.card_items as Array<Record<string, unknown>>)
+      : [];
+    const newItems = Array.isArray(parsedResult.card_items)
+      ? (parsedResult.card_items as Array<Record<string, unknown>>)
+      : [];
+
+    let mergedItems = newItems;
+    let rakutenTotal = toInt(parsedResult.rakuten_total);
+    let paypayTotal = toInt(parsedResult.paypay_total);
+
+    if (cardHint === "rakuten") {
+      const normalizedNew = newItems.map((it) => ({ ...it, card: "楽天カード" }));
+      const keptOther = existingItems.filter((it) => it.card !== "楽天カード");
+      mergedItems = [...normalizedNew, ...keptOther];
+      if (rakutenTotal === 0) {
+        rakutenTotal = normalizedNew.reduce((s, it) => s + toInt(it.amount), 0);
+      }
+      paypayTotal = toInt(existingReport?.paypay_total);
+    } else if (cardHint === "paypay") {
+      const normalizedNew = newItems.map((it) => ({ ...it, card: "PayPayカード" }));
+      const keptOther = existingItems.filter((it) => it.card !== "PayPayカード");
+      mergedItems = [...keptOther, ...normalizedNew];
+      if (paypayTotal === 0) {
+        paypayTotal = normalizedNew.reduce((s, it) => s + toInt(it.amount), 0);
+      }
+      rakutenTotal = toInt(existingReport?.rakuten_total);
+    }
+
     // ブラウザを閉じても結果が残るよう、Edge Function 側から直接 DB へ保存する
     const reportRow = {
       user_id: user.id,
       month,
-      rakuten_total: toInt(parsedResult.rakuten_total),
-      paypay_total: toInt(parsedResult.paypay_total),
-      card_items: Array.isArray(parsedResult.card_items) ? parsedResult.card_items : [],
+      rakuten_total: rakutenTotal,
+      paypay_total: paypayTotal,
+      card_items: mergedItems,
       analysis_summary: String(parsedResult.analysis_summary || ""),
       next_month_goal: String(parsedResult.next_month_goal || ""),
       updated_at: new Date().toISOString(),
