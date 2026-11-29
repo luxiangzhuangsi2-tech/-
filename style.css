@@ -65,6 +65,13 @@ body {
   margin-top: 2px;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .privacy-badge {
   background: rgba(16, 185, 129, 0.18);
   border: 1px solid rgba(16, 185, 129, 0.45);
@@ -73,6 +80,41 @@ body {
   border-radius: 999px;
   font-size: 0.8rem;
   font-weight: 600;
+}
+
+.privacy-badge.cloud {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: rgba(96, 165, 250, 0.6);
+  color: #bfdbfe;
+}
+
+.btn-header-outline {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+}
+
+.btn-header-outline:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* ログイン画面 */
+.auth-card {
+  max-width: 440px;
+  margin: 28px auto;
+}
+
+.auth-desc {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  margin-bottom: 16px;
+}
+
+.auth-error {
+  color: var(--expense);
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-top: 8px;
 }
 
 /* タブナビゲーション */
@@ -546,6 +588,62 @@ body {
   background: #fffafb;
 }
 
+/* 毎日の記録：無駄遣いラジオボタン・バッジ */
+.waste-toggle-group {
+  display: flex;
+  gap: 8px;
+}
+
+.waste-radio {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 600;
+  background: #ffffff;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.waste-radio input {
+  margin: 0;
+}
+
+.waste-radio.ok:has(input:checked) {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #065f46;
+}
+
+.waste-radio.ng:has(input:checked) {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+
+.badge-waste {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.badge-waste.ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.badge-waste.ng {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
 /* トースト通知 */
 .toast {
   position: fixed;
@@ -586,8 +684,8 @@ body {
   }
 
   .tab-btn {
-    padding: 10px 4px;
-    font-size: 0.72rem;
+    padding: 10px 2px;
+    font-size: 0.7rem;
     line-height: 1.25;
     white-space: normal;
     flex: 1;
