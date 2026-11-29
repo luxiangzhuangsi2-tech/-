@@ -74,6 +74,10 @@
     kpiLatestMonth: $("kpi-latest-month"),
     kpiLatestNisa: $("kpi-latest-nisa"),
     budgetDiagnosisBox: $("budget-diagnosis-box"),
+    categoryDrilldownBox: $("category-drilldown-box"),
+    drilldownTitle: $("drilldown-title"),
+    drilldownTbody: $("drilldown-tbody"),
+    btnCloseDrilldown: $("btn-close-drilldown"),
     yearlyTbody: $("yearly-comparison-tbody"),
 
     // 毎日の記録
@@ -463,16 +467,37 @@
       options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } },
     });
 
-    // カード明細カテゴリ別ドーナツ
+    // カード明細カテゴリ別ドーナツ（クリックで該当カテゴリ明細を表示）
+    el.categoryDrilldownBox.hidden = true;
     const rep = aiReports.find((r) => r.month === targetMonth);
+    const allCardItems = Array.isArray(rep?.card_items) ? rep.card_items : [];
     const catMap = {};
-    (rep?.card_items || []).forEach((it) => {
+    allCardItems.forEach((it) => {
       const amt = toSignedInt(it.amount);
       if (amt <= 0) return;
       const cat = it.category || "その他";
       catMap[cat] = (catMap[cat] || 0) + amt;
     });
     const catLabels = Object.keys(catMap);
+
+    const showCategoryDrilldown = (category) => {
+      if (!category || category === "明細なし") return;
+      const matched = allCardItems.filter((it) => (it.category || "その他") === category);
+      const sum = matched.reduce((s, it) => s + toSignedInt(it.amount), 0);
+      el.drilldownTitle.textContent = `${category} の明細（${matched.length}件 / 計 ${formatYen(sum)}）`;
+      el.drilldownTbody.innerHTML = "";
+      matched.forEach((it) => {
+        const tr = document.createElement("tr");
+        appendCell(tr, it.date || "-");
+        appendCell(tr, it.card || "-");
+        appendCell(tr, it.merchant || "-");
+        const amt = toSignedInt(it.amount);
+        appendCell(tr, formatYen(amt), `num ${amt < 0 ? "income" : "expense"}`);
+        el.drilldownTbody.appendChild(tr);
+      });
+      el.categoryDrilldownBox.hidden = false;
+    };
+
     mountChart("cardCatPie", "cardCategoryPieChart", {
       type: "doughnut",
       data: {
@@ -484,7 +509,25 @@
             : ["#e2e8f0"],
         }],
       },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        onClick: (_evt, elements) => {
+          if (elements && elements.length > 0 && catLabels.length > 0) {
+            showCategoryDrilldown(catLabels[elements[0].index]);
+          }
+        },
+        plugins: {
+          legend: {
+            position: "bottom",
+            onClick: (_evt, legendItem) => {
+              if (catLabels.length > 0 && legendItem.index !== undefined) {
+                showCategoryDrilldown(catLabels[legendItem.index]);
+              }
+            },
+          },
+        },
+      },
     });
   };
 
@@ -1287,6 +1330,9 @@
     el.tabBtns.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
     el.analysisYear.addEventListener("change", renderDashboard);
     el.analysisMonth.addEventListener("change", renderBudgetAndDonuts);
+    el.btnCloseDrilldown.addEventListener("click", () => {
+      el.categoryDrilldownBox.hidden = true;
+    });
     el.dailyFilterMonth.addEventListener("change", renderDailySection);
     el.aiTargetMonth.addEventListener("change", renderAiSection);
 

@@ -7,13 +7,13 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>長期家計分析・資産推移Webアプリ</title>
-  <link rel="stylesheet" href="style.css?v=20261129-10">
+  <link rel="stylesheet" href="style.css?v=20261129-11">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- Supabase 接続設定 -->
-  <script src="config.js?v=20261129-10"></script>
+  <script src="config.js?v=20261129-11"></script>
 </head>
 <body>
   <!-- ヘッダー -->
@@ -152,9 +152,28 @@
               </div>
             </div>
             <div>
-              <h4 class="sub-chart-title">カード明細カテゴリ別（AI読取）</h4>
+              <h4 class="sub-chart-title">カード明細カテゴリ別（AI読取・クリックで内訳表示）</h4>
               <div class="chart-wrapper donut-wrapper">
                 <canvas id="cardCategoryPieChart"></canvas>
+              </div>
+              <div id="category-drilldown-box" class="card" style="margin-top: 12px; padding: 12px;" hidden>
+                <div class="card-header" style="margin-bottom: 8px; padding-bottom: 6px;">
+                  <h4 id="drilldown-title" style="font-size: 0.92rem;">選択カテゴリ明細</h4>
+                  <button type="button" class="btn btn-sm btn-outline" id="btn-close-drilldown">閉じる</button>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>日付</th>
+                        <th>カード</th>
+                        <th>店名・内容</th>
+                        <th class="num">金額</th>
+                      </tr>
+                    </thead>
+                    <tbody id="drilldown-tbody"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -691,6 +710,6 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261129-10"></script>
+  <script src="app.js?v=20261129-11"></script>
 </body>
 </html>
