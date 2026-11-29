@@ -1028,7 +1028,7 @@
   /**
    * 画像をリサイズ・圧縮して軽量なJPEG Base64に変換する
    */
-  function compressImageFile(file, maxSide = 1280, quality = 0.8) {
+  function compressImageFile(file, maxSide = 960, quality = 0.7) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(new Error("画像の読み込みに失敗しました"));
@@ -1126,70 +1126,65 @@
 
     try {
       const cardHint = el.aiCardType.value || "auto";
-      const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-        body: {
-          month,
-          cardHint,
-          images: selectedAiImages.map((i) => ({ mimeType: i.mimeType, base64: i.base64 })),
-          monthlyRecord,
-          dailySummary,
-        },
-      });
+      let totalUsedTokens = 0;
 
-      if (error) {
-        let detailMsg = error.message || "Edge Function の呼び出しに失敗しました";
-        if (error.context && typeof error.context.json === "function") {
-          try {
-            const errBody = await error.context.json();
-            if (errBody?.error) detailMsg = errBody.error;
-          } catch {
-            // JSON解析に失敗した場合は元のメッセージを使用
+      if (selectedAiImages.length <= 1) {
+        const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
+          body: {
+            month,
+            cardHint,
+            append: false,
+            images: selectedAiImages.map((i) => ({ mimeType: i.mimeType, base64: i.base64 })),
+            monthlyRecord,
+            dailySummary,
+          },
+        });
+        if (error) {
+          let detailMsg = error.message || "Edge Function の呼び出しに失敗しました";
+          if (error.context && typeof error.context.json === "function") {
+            try {
+              const errBody = await error.context.json();
+              if (errBody?.error) detailMsg = errBody.error;
+            } catch {}
           }
+          throw new Error(detailMsg);
         }
-        throw new Error(detailMsg);
-      }
-      if (data?.error) {
-        throw new Error(data.error);
-      }
-
-      const res = data.result || {};
-      const usage = data.usage || {};
-
-      // Edge Function 側で DB 保存済み（data.saved === true）でない場合のみフロントから保存
-      if (!data.saved) {
-        const newReport = {
-          user_id: currentUser.id,
-          month,
-          rakuten_total: toNonNegativeInt(res.rakuten_total),
-          paypay_total: toNonNegativeInt(res.paypay_total),
-          card_items: Array.isArray(res.card_items) ? res.card_items : [],
-          analysis_summary: res.analysis_summary || "",
-          next_month_goal: res.next_month_goal || "",
-          updated_at: new Date().toISOString(),
-        };
-
-        const { error: repErr } = await supabaseClient
-          .from("ai_reports")
-          .upsert(newReport, { onConflict: "user_id,month" });
-        if (repErr) throw new Error(`分析結果の保存に失敗: ${repErr.message}`);
-
-        const newLog = {
-          user_id: currentUser.id,
-          month,
-          model: usage.model || "gemini-3.8-flash",
-          prompt_tokens: usage.prompt_tokens || 0,
-          output_tokens: usage.output_tokens || 0,
-          total_tokens: usage.total_tokens || 0,
-          estimated_usd: usage.estimated_usd || 0,
-        };
-        await supabaseClient.from("ai_usage_logs").insert(newLog);
+        if (data?.error) throw new Error(data.error);
+        totalUsedTokens += data.usage?.total_tokens || 0;
+      } else {
+        // 複数枚の場合は546メモリ上限を防ぐため1枚ずつ順番に送信して合算する
+        for (let i = 0; i < selectedAiImages.length; i++) {
+          el.aiStatusMsg.textContent = `Gemini AI が解析中である（${i + 1} / ${selectedAiImages.length} 枚目）...`;
+          const img = selectedAiImages[i];
+          const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
+            body: {
+              month,
+              cardHint,
+              append: i > 0,
+              images: [{ mimeType: img.mimeType, base64: img.base64 }],
+              monthlyRecord,
+              dailySummary,
+            },
+          });
+          if (error) {
+            let detailMsg = error.message || "Edge Function の呼び出しに失敗しました";
+            if (error.context && typeof error.context.json === "function") {
+              try {
+                const errBody = await error.context.json();
+                if (errBody?.error) detailMsg = errBody.error;
+              } catch {}
+            }
+            throw new Error(`${i + 1}枚目でエラー: ${detailMsg}`);
+          }
+          if (data?.error) throw new Error(`${i + 1}枚目でエラー: ${data.error}`);
+          totalUsedTokens += data.usage?.total_tokens || 0;
+        }
       }
 
-      const usedTokens = usage.total_tokens || 0;
       await loadCloudData();
       renderAiSection();
       clearAiImages();
-      el.aiStatusMsg.textContent = `解析完了！（合計 ${usedTokens.toLocaleString("ja-JP")} トークン使用）`;
+      el.aiStatusMsg.textContent = `解析完了！（合計 ${totalUsedTokens.toLocaleString("ja-JP")} トークン使用）`;
       showToast(`${month} のAI分析を保存しました`);
     } catch (err) {
       el.aiStatusMsg.textContent = `エラー: ${err.message}`;

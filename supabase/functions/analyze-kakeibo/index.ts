@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json();
-    const { month, images = [], monthlyRecord = null, dailySummary = null, cardHint = "auto" } = body;
+    const { month, images = [], monthlyRecord = null, dailySummary = null, cardHint = "auto", append = false } = body;
 
     const cardInstruction =
       cardHint === "rakuten"
@@ -196,7 +196,15 @@ Deno.serve(async (req) => {
     let rakutenTotal = toInt(parsedResult.rakuten_total);
     let paypayTotal = toInt(parsedResult.paypay_total);
 
-    if (cardHint === "rakuten") {
+    if (append) {
+      const normalizedNew = newItems.map((it) => ({
+        ...it,
+        card: cardHint === "rakuten" ? "楽天カード" : cardHint === "paypay" ? "PayPayカード" : it.card,
+      }));
+      mergedItems = [...existingItems, ...normalizedNew];
+      rakutenTotal = toInt(existingReport?.rakuten_total) + toInt(parsedResult.rakuten_total);
+      paypayTotal = toInt(existingReport?.paypay_total) + toInt(parsedResult.paypay_total);
+    } else if (cardHint === "rakuten") {
       const normalizedNew = newItems.map((it) => ({ ...it, card: "楽天カード" }));
       const keptOther = existingItems.filter((it) => it.card !== "楽天カード");
       mergedItems = [...normalizedNew, ...keptOther];
