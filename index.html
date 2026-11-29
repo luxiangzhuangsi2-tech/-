@@ -7,13 +7,13 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>長期家計分析・資産推移Webアプリ</title>
-  <link rel="stylesheet" href="style.css?v=20261129-1">
+  <link rel="stylesheet" href="style.css?v=20261129-2">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- Supabase 接続設定 -->
-  <script src="config.js?v=20261129-1"></script>
+  <script src="config.js?v=20261129-2"></script>
 </head>
 <body>
   <!-- ヘッダー -->
@@ -62,9 +62,10 @@
     <nav class="tab-nav">
       <div class="tab-nav-inner">
         <button class="tab-btn active" data-tab="dashboard">📊 年次分析</button>
-        <button class="tab-btn" data-tab="daily">📅 毎日の記録</button>
+        <button class="tab-btn" data-tab="daily">📅 毎日記録</button>
         <button class="tab-btn" data-tab="entry">📝 月次入力</button>
-        <button class="tab-btn" data-tab="rules">⚙️ 設定・保存</button>
+        <button class="tab-btn" data-tab="ai">🤖 AI分析</button>
+        <button class="tab-btn" data-tab="rules">⚙️ 設定</button>
       </div>
     </nav>
 
@@ -388,7 +389,128 @@
       </section>
 
       <!-- ==========================================
-           タブ4: ルール確認・JSONバックアップ/復元
+           タブ4: AI分析・カード明細・クレジットログ
+           ========================================== -->
+      <section id="tab-ai" class="tab-content">
+        <div class="section-header">
+          <h2>AI月次分析＆カード明細連携</h2>
+          <div class="year-selector-wrap">
+            <label for="ai-target-month">対象月：</label>
+            <input type="month" id="ai-target-month">
+          </div>
+        </div>
+
+        <!-- スクショアップロード＆分析実行 -->
+        <div class="card">
+          <div class="card-header">
+            <h3>📷 カード明細スクショ読取＆AI分析</h3>
+          </div>
+          <p class="help-text" style="margin-bottom: 12px;">
+            楽天カード・PayPayカードの明細スクリーンショットを選んでボタンを押すと、Gemini API が明細・今月の振り返り・来月の目標を自動作成します（画像なしでも今月の収支・毎日記録だけで分析できます）。
+          </p>
+          <div class="ai-upload-area">
+            <input type="file" id="ai-image-input" accept="image/*" multiple hidden>
+            <button type="button" class="btn btn-outline" id="btn-ai-select-images">📷 明細スクショを選ぶ（複数可）</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-ai-clear-images" hidden>画像をクリア</button>
+          </div>
+          <div id="ai-image-preview" class="ai-image-preview"></div>
+          <div class="form-actions" style="margin-top: 14px;">
+            <button type="button" class="btn btn-primary" id="btn-run-ai-analysis">🤖 AIで明細読取＆今月を分析する</button>
+          </div>
+          <p id="ai-status-msg" class="help-text" style="margin-top: 8px;"></p>
+        </div>
+
+        <!-- AI分析結果＆来月の目標 -->
+        <div class="card">
+          <div class="card-header">
+            <h3>💡 今月の振り返り＆来月の目標（<span id="ai-report-month-label">-</span>）</h3>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-apply-card-totals" hidden>カード合計を月次入力へ反映</button>
+          </div>
+          <div class="live-summary-box" style="margin-top: 0;">
+            <div class="live-item">
+              <span>読取: 楽天カード計</span>
+              <strong id="ai-rakuten-total" class="expense">¥0</strong>
+            </div>
+            <div class="live-item">
+              <span>読取: PayPayカード計</span>
+              <strong id="ai-paypay-total" class="expense">¥0</strong>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="ai-analysis-summary">今月の振り返り（AI分析）</label>
+            <textarea id="ai-analysis-summary" rows="4" placeholder="AI分析を実行するとここに振り返りが表示されます（手動編集も可能）。"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="ai-next-goal">来月の節約目標</label>
+            <textarea id="ai-next-goal" rows="3" placeholder="AIが提案した来月の目標が表示されます（自分で調整して保存できます）。"></textarea>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary" id="btn-save-ai-report">分析・目標を保存する</button>
+          </div>
+        </div>
+
+        <!-- 読み取ったカード利用明細 -->
+        <div class="card">
+          <div class="card-header">
+            <h3>💳 読み取ったカード利用明細</h3>
+            <span class="record-count" id="ai-card-items-count">0件</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>日付</th>
+                  <th>カード</th>
+                  <th>利用店名・内容</th>
+                  <th>カテゴリ</th>
+                  <th class="num">金額</th>
+                </tr>
+              </thead>
+              <tbody id="ai-card-items-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- APIクレジット・トークン利用ログ -->
+        <div class="card">
+          <div class="card-header">
+            <h3>📊 Gemini API 利用ログ（クレジット目安）</h3>
+          </div>
+          <div class="kpi-grid" style="margin-bottom: 14px;">
+            <div class="kpi-card">
+              <div class="kpi-label">今月のAI実行回数</div>
+              <div class="kpi-value" id="ai-log-count">0回</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">今月の合計トークン</div>
+              <div class="kpi-value" id="ai-log-tokens">0</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">今月の概算コスト（目安）</div>
+              <div class="kpi-value total-asset" id="ai-log-usd">$0.0000</div>
+              <div class="kpi-sub">正確な請求額は Google Cloud Billing をご確認ください</div>
+            </div>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>実行日時</th>
+                  <th>対象月</th>
+                  <th>モデル</th>
+                  <th class="num">入力</th>
+                  <th class="num">出力</th>
+                  <th class="num">概算USD</th>
+                </tr>
+              </thead>
+              <tbody id="ai-usage-logs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==========================================
+           タブ5: ルール確認・JSONバックアップ/復元
            ========================================== -->
       <section id="tab-rules" class="tab-content">
         <div class="rules-grid">
@@ -466,6 +588,6 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261129-1"></script>
+  <script src="app.js?v=20261129-2"></script>
 </body>
 </html>

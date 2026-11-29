@@ -60,3 +60,8 @@ CREATE POLICY "Users can manage own daily_records"
   FOR ALL
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
+
+-- 5. ログイン済みユーザー（authenticated）にテーブル操作権限を付与
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.monthly_records TO authenticated;
+GRANT ALL ON TABLE public.daily_records TO authenticated;

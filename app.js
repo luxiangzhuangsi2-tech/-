@@ -10,6 +10,7 @@
   // localStorage 保存用キー
   const STORAGE_KEY = "kakeibo_monthly_records_v1";
   const DAILY_STORAGE_KEY = "kakeibo_daily_records_v1";
+  const AI_REPORTS_STORAGE_KEY = "kakeibo_ai_reports_v1";
   const INIT_FLAG_KEY = "kakeibo_initialized_v1";
 
   // 想定基準値（ルールに基づく目安）
@@ -45,6 +46,9 @@
   // アプリケーション状態
   let records = [];
   let dailyRecords = [];
+  let aiReports = [];
+  let aiUsageLogs = [];
+  let selectedAiImages = [];
   let monthlyChartInstance = null;
   let assetsChartInstance = null;
 
@@ -129,6 +133,28 @@
     btnImportTrigger: document.getElementById("btn-import-trigger"),
     inputImportJson: document.getElementById("input-import-json"),
     btnRestoreSample: document.getElementById("btn-restore-sample"),
+
+    // AI分析・明細・利用ログ
+    aiTargetMonth: document.getElementById("ai-target-month"),
+    aiImageInput: document.getElementById("ai-image-input"),
+    btnAiSelectImages: document.getElementById("btn-ai-select-images"),
+    btnAiClearImages: document.getElementById("btn-ai-clear-images"),
+    aiImagePreview: document.getElementById("ai-image-preview"),
+    btnRunAiAnalysis: document.getElementById("btn-run-ai-analysis"),
+    aiStatusMsg: document.getElementById("ai-status-msg"),
+    aiReportMonthLabel: document.getElementById("ai-report-month-label"),
+    btnApplyCardTotals: document.getElementById("btn-apply-card-totals"),
+    aiRakutenTotal: document.getElementById("ai-rakuten-total"),
+    aiPaypayTotal: document.getElementById("ai-paypay-total"),
+    aiAnalysisSummary: document.getElementById("ai-analysis-summary"),
+    aiNextGoal: document.getElementById("ai-next-goal"),
+    btnSaveAiReport: document.getElementById("btn-save-ai-report"),
+    aiCardItemsCount: document.getElementById("ai-card-items-count"),
+    aiCardItemsTbody: document.getElementById("ai-card-items-tbody"),
+    aiLogCount: document.getElementById("ai-log-count"),
+    aiLogTokens: document.getElementById("ai-log-tokens"),
+    aiLogUsd: document.getElementById("ai-log-usd"),
+    aiUsageLogsTbody: document.getElementById("ai-usage-logs-tbody"),
 
     // トースト
     toast: document.getElementById("toast"),
@@ -304,6 +330,13 @@
     } catch {
       dailyRecords = [];
     }
+
+    try {
+      const parsedAi = JSON.parse(localStorage.getItem(AI_REPORTS_STORAGE_KEY) || "[]");
+      aiReports = Array.isArray(parsedAi) ? parsedAi : [];
+    } catch {
+      aiReports = [];
+    }
     sortAllRecords();
   }
 
@@ -311,6 +344,7 @@
     sortAllRecords();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
     localStorage.setItem(DAILY_STORAGE_KEY, JSON.stringify(dailyRecords));
+    localStorage.setItem(AI_REPORTS_STORAGE_KEY, JSON.stringify(aiReports));
     localStorage.setItem(INIT_FLAG_KEY, "1");
   }
 
@@ -318,9 +352,11 @@
    * Supabase からのデータ読み込み
    */
   async function loadCloudData() {
-    const [mRes, dRes] = await Promise.all([
+    const [mRes, dRes, aiRes, logRes] = await Promise.all([
       supabaseClient.from("monthly_records").select("*").order("month", { ascending: true }),
       supabaseClient.from("daily_records").select("*").order("date", { ascending: false }),
+      supabaseClient.from("ai_reports").select("*").order("month", { ascending: false }),
+      supabaseClient.from("ai_usage_logs").select("*").order("created_at", { ascending: false }).limit(50),
     ]);
 
     if (mRes.error) {
@@ -332,6 +368,8 @@
 
     records = (mRes.data || []).map(dbRowToMonthly);
     dailyRecords = (dRes.data || []).map(dbRowToDaily);
+    aiReports = aiRes.error ? [] : (aiRes.data || []);
+    aiUsageLogs = logRes.error ? [] : (logRes.data || []);
     sortAllRecords();
   }
 
@@ -905,12 +943,276 @@
   }
 
   /**
+   * AI分析・カード明細・利用ログセクションを描画
+   */
+  function renderAiSection() {
+    const targetMonth = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    el.aiReportMonthLabel.textContent = targetMonth;
+
+    const report = aiReports.find((r) => r.month === targetMonth);
+    const rakutenTotal = report?.rakuten_total || 0;
+    const paypayTotal = report?.paypay_total || 0;
+    const items = Array.isArray(report?.card_items) ? report.card_items : [];
+
+    el.aiRakutenTotal.textContent = formatYen(rakutenTotal);
+    el.aiPaypayTotal.textContent = formatYen(paypayTotal);
+    el.aiAnalysisSummary.value = report?.analysis_summary || "";
+    el.aiNextGoal.value = report?.next_month_goal || "";
+    el.btnApplyCardTotals.hidden = rakutenTotal === 0 && paypayTotal === 0;
+
+    el.aiCardItemsCount.textContent = `${items.length}件`;
+    el.aiCardItemsTbody.innerHTML = "";
+    if (items.length === 0) {
+      el.aiCardItemsTbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;">${targetMonth} のカード明細はまだありません</td></tr>`;
+    } else {
+      items.forEach((item) => {
+        const tr = document.createElement("tr");
+        const cells = [
+          item.date || "-",
+          item.card || "-",
+          item.merchant || "-",
+          item.category || "-",
+        ];
+        cells.forEach((txt) => {
+          const td = document.createElement("td");
+          td.textContent = txt;
+          tr.appendChild(td);
+        });
+        const amtTd = document.createElement("td");
+        amtTd.className = "num expense";
+        amtTd.textContent = formatYen(item.amount || 0);
+        tr.appendChild(amtTd);
+        el.aiCardItemsTbody.appendChild(tr);
+      });
+    }
+
+    // 今月のAPI利用ログ集計
+    const currentYm = getTodayString().slice(0, 7);
+    const monthLogs = aiUsageLogs.filter((l) => (l.created_at || "").startsWith(currentYm));
+    let sumTokens = 0;
+    let sumUsd = 0;
+    monthLogs.forEach((l) => {
+      sumTokens += Number(l.total_tokens) || 0;
+      sumUsd += Number(l.estimated_usd) || 0;
+    });
+
+    el.aiLogCount.textContent = `${monthLogs.length}回`;
+    el.aiLogTokens.textContent = sumTokens.toLocaleString("ja-JP");
+    el.aiLogUsd.textContent = `$${sumUsd.toFixed(4)}`;
+
+    el.aiUsageLogsTbody.innerHTML = "";
+    if (aiUsageLogs.length === 0) {
+      el.aiUsageLogsTbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#64748b;">まだAI実行ログはありません</td></tr>`;
+    } else {
+      aiUsageLogs.slice(0, 20).forEach((log) => {
+        const tr = document.createElement("tr");
+        const dt = log.created_at ? new Date(log.created_at).toLocaleString("ja-JP") : "-";
+        tr.innerHTML = `
+          <td>${dt}</td>
+          <td>${log.month || "-"}</td>
+          <td>${log.model || "-"}</td>
+          <td class="num">${(log.prompt_tokens || 0).toLocaleString("ja-JP")}</td>
+          <td class="num">${(log.output_tokens || 0).toLocaleString("ja-JP")}</td>
+          <td class="num">$${Number(log.estimated_usd || 0).toFixed(5)}</td>
+        `;
+        el.aiUsageLogsTbody.appendChild(tr);
+      });
+    }
+  }
+
+  /**
+   * 画像選択時のプレビュー＆Base64変換
+   */
+  function handleAiImageSelect(e) {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    selectedAiImages = [];
+    el.aiImagePreview.innerHTML = "";
+
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result);
+        const commaIdx = dataUrl.indexOf(",");
+        const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        selectedAiImages.push({
+          mimeType: file.type || "image/png",
+          base64,
+          dataUrl,
+        });
+
+        const img = document.createElement("img");
+        img.src = dataUrl;
+        img.className = "ai-preview-thumb";
+        img.alt = file.name;
+        el.aiImagePreview.appendChild(img);
+        el.btnAiClearImages.hidden = false;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function clearAiImages() {
+    selectedAiImages = [];
+    el.aiImageInput.value = "";
+    el.aiImagePreview.innerHTML = "";
+    el.btnAiClearImages.hidden = true;
+  }
+
+  /**
+   * Supabase Edge Function を呼び出してGemini分析を実行
+   */
+  async function handleRunAiAnalysis() {
+    if (!isCloudMode || !supabaseClient) {
+      alert("AI分析機能は Supabase ログイン時に利用できます。");
+      return;
+    }
+
+    const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    const monthlyRecord = records.find((r) => r.month === month) || null;
+    const monthDaily = dailyRecords.filter((d) => d.date.startsWith(month));
+    const dailySummary = {
+      count: monthDaily.length,
+      cashTotal: monthDaily.reduce((s, d) => s + (d.cashAmount || 0), 0),
+      wasteCount: monthDaily.filter((d) => d.isWasteful).length,
+      items: monthDaily.slice(0, 31).map((d) => ({
+        date: d.date,
+        cash: d.cashAmount,
+        waste: d.isWasteful,
+        memo: d.memo,
+      })),
+    };
+
+    el.btnRunAiAnalysis.disabled = true;
+    el.aiStatusMsg.textContent = "Gemini AI が明細と家計データを解析中である...少々待つのだ！";
+
+    try {
+      const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
+        body: {
+          month,
+          images: selectedAiImages.map((i) => ({ mimeType: i.mimeType, base64: i.base64 })),
+          monthlyRecord,
+          dailySummary,
+        },
+      });
+
+      if (error) {
+        throw new Error(error.message || "Edge Function の呼び出しに失敗しました");
+      }
+      if (data?.error) {
+        throw new Error(data.error);
+      }
+
+      const res = data.result || {};
+      const usage = data.usage || {};
+
+      const newReport = {
+        user_id: currentUser.id,
+        month,
+        rakuten_total: toNonNegativeInt(res.rakuten_total),
+        paypay_total: toNonNegativeInt(res.paypay_total),
+        card_items: Array.isArray(res.card_items) ? res.card_items : [],
+        analysis_summary: res.analysis_summary || "",
+        next_month_goal: res.next_month_goal || "",
+        updated_at: new Date().toISOString(),
+      };
+
+      const { error: repErr } = await supabaseClient
+        .from("ai_reports")
+        .upsert(newReport, { onConflict: "user_id,month" });
+      if (repErr) throw new Error(`分析結果の保存に失敗: ${repErr.message}`);
+
+      const newLog = {
+        user_id: currentUser.id,
+        month,
+        model: usage.model || "gemini-2.5-flash",
+        prompt_tokens: usage.prompt_tokens || 0,
+        output_tokens: usage.output_tokens || 0,
+        total_tokens: usage.total_tokens || 0,
+        estimated_usd: usage.estimated_usd || 0,
+      };
+      await supabaseClient.from("ai_usage_logs").insert(newLog);
+
+      await loadCloudData();
+      renderAiSection();
+      clearAiImages();
+      el.aiStatusMsg.textContent = `解析完了！（合計 ${newLog.total_tokens.toLocaleString("ja-JP")} トークン使用）`;
+      showToast(`${month} のAI分析を保存しました`);
+    } catch (err) {
+      el.aiStatusMsg.textContent = `エラー: ${err.message}`;
+      alert(`AI分析に失敗しました: ${err.message}`);
+    } finally {
+      el.btnRunAiAnalysis.disabled = false;
+    }
+  }
+
+  /**
+   * AI分析・来月の目標を手動保存
+   */
+  async function handleSaveAiReport() {
+    const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    const existing = aiReports.find((r) => r.month === month);
+    const reportObj = {
+      month,
+      rakuten_total: existing?.rakuten_total || 0,
+      paypay_total: existing?.paypay_total || 0,
+      card_items: existing?.card_items || [],
+      analysis_summary: el.aiAnalysisSummary.value.trim(),
+      next_month_goal: el.aiNextGoal.value.trim(),
+      updated_at: new Date().toISOString(),
+    };
+
+    if (isCloudMode) {
+      const { error } = await supabaseClient
+        .from("ai_reports")
+        .upsert({ user_id: currentUser.id, ...reportObj }, { onConflict: "user_id,month" });
+      if (error) {
+        alert(`保存に失敗しました: ${error.message}`);
+        return;
+      }
+      await loadCloudData();
+    } else {
+      const idx = aiReports.findIndex((r) => r.month === month);
+      if (idx >= 0) aiReports[idx] = reportObj;
+      else aiReports.push(reportObj);
+      saveLocalData();
+    }
+
+    renderAiSection();
+    showToast(`${month} の分析・目標を保存しました`);
+  }
+
+  /**
+   * 読み取ったカード合計を月次入力タブへ反映
+   */
+  function handleApplyCardTotals() {
+    const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    const report = aiReports.find((r) => r.month === month);
+    if (!report) return;
+
+    const existing = records.find((r) => r.month === month);
+    if (existing) {
+      editRecord(month);
+    } else {
+      resetForm();
+      el.inputMonth.value = month;
+    }
+    if (report.rakuten_total > 0) el.outRakuten.value = report.rakuten_total;
+    if (report.paypay_total > 0) el.outPaypay.value = report.paypay_total;
+    updateLiveSummary();
+    switchTab("entry");
+    showToast(`${month} のカード合計を月次入力へ反映しました`);
+  }
+
+  /**
    * 画面全体を再描画
    */
   function renderAll() {
     renderDashboard();
     renderDailySection();
     renderMonthlyList();
+    renderAiSection();
   }
 
   /**
@@ -1287,16 +1589,27 @@
     updateStorageBadge();
 
     // 表示月の初期値（今月）
-    el.dailyFilterMonth.value = getTodayString().slice(0, 7);
+    const currentYm = getTodayString().slice(0, 7);
+    el.dailyFilterMonth.value = currentYm;
+    el.aiTargetMonth.value = currentYm;
 
     // タブ切り替え
     el.tabBtns.forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
-    // 年選択・日次月選択変更
+    // 年選択・日次月選択・AI対象月変更
     el.analysisYear.addEventListener("change", renderDashboard);
     el.dailyFilterMonth.addEventListener("change", renderDailySection);
+    el.aiTargetMonth.addEventListener("change", renderAiSection);
+
+    // AI分析・画像イベント
+    el.btnAiSelectImages.addEventListener("click", () => el.aiImageInput.click());
+    el.aiImageInput.addEventListener("change", handleAiImageSelect);
+    el.btnAiClearImages.addEventListener("click", clearAiImages);
+    el.btnRunAiAnalysis.addEventListener("click", handleRunAiAnalysis);
+    el.btnSaveAiReport.addEventListener("click", handleSaveAiReport);
+    el.btnApplyCardTotals.addEventListener("click", handleApplyCardTotals);
 
     // フォーム入力値変更時のリアルタイム自動計算
     const liveInputs = [
