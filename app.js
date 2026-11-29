@@ -183,6 +183,14 @@
   }
 
   /**
+   * 数値入力を符号付き整数（キャンセル等のマイナス対応）として取得
+   */
+  function toSignedInt(val) {
+    const n = parseInt(val, 10);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  /**
    * 今日の日付（YYYY-MM-DD）を取得
    */
   function getTodayString() {
@@ -981,8 +989,9 @@
           tr.appendChild(td);
         });
         const amtTd = document.createElement("td");
-        amtTd.className = "num expense";
-        amtTd.textContent = formatYen(item.amount || 0);
+        const amtVal = toSignedInt(item.amount);
+        amtTd.className = `num ${amtVal < 0 ? "income" : "expense"}`;
+        amtTd.textContent = formatYen(amtVal);
         tr.appendChild(amtTd);
         tbodyEl.appendChild(tr);
       });
@@ -1194,25 +1203,26 @@
         const deduped = [];
         for (const it of latestRep.card_items) {
           const cardName = it.card || "";
-          const key = `${cardName}|${it.date || ""}|${it.merchant || ""}|${toNonNegativeInt(it.amount)}`;
+          const amt = toSignedInt(it.amount);
+          const key = `${cardName}|${it.date || ""}|${it.merchant || ""}|${amt}`;
           if (!seen.has(key)) {
             seen.add(key);
-            deduped.push(it);
+            deduped.push({ ...it, amount: amt });
           }
         }
         const rakutenSum = deduped
           .filter((it) => (it.card || "").includes("楽天"))
-          .reduce((s, it) => s + toNonNegativeInt(it.amount), 0);
+          .reduce((s, it) => s + toSignedInt(it.amount), 0);
         const paypaySum = deduped
           .filter((it) => (it.card || "").toLowerCase().includes("paypay"))
-          .reduce((s, it) => s + toNonNegativeInt(it.amount), 0);
+          .reduce((s, it) => s + toSignedInt(it.amount), 0);
 
         await supabaseClient
           .from("ai_reports")
           .update({
             card_items: deduped,
-            rakuten_total: rakutenSum > 0 ? rakutenSum : latestRep.rakuten_total,
-            paypay_total: paypaySum > 0 ? paypaySum : latestRep.paypay_total,
+            rakuten_total: rakutenSum !== 0 ? rakutenSum : latestRep.rakuten_total,
+            paypay_total: paypaySum !== 0 ? paypaySum : latestRep.paypay_total,
             updated_at: new Date().toISOString(),
           })
           .eq("id", latestRep.id);
