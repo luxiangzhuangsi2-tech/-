@@ -161,15 +161,54 @@ Deno.serve(async (req) => {
       (promptTokens / 1_000_000) * PRICE_INPUT_PER_1M +
       (outputTokens / 1_000_000) * PRICE_OUTPUT_PER_1M;
 
+    const toInt = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+    };
+
+    // ブラウザを閉じても結果が残るよう、Edge Function 側から直接 DB へ保存する
+    const reportRow = {
+      user_id: user.id,
+      month,
+      rakuten_total: toInt(parsedResult.rakuten_total),
+      paypay_total: toInt(parsedResult.paypay_total),
+      card_items: Array.isArray(parsedResult.card_items) ? parsedResult.card_items : [],
+      analysis_summary: String(parsedResult.analysis_summary || ""),
+      next_month_goal: String(parsedResult.next_month_goal || ""),
+      updated_at: new Date().toISOString(),
+    };
+
+    const { error: repErr } = await supabaseClient
+      .from("ai_reports")
+      .upsert(reportRow, { onConflict: "user_id,month" });
+    if (repErr) {
+      return new Response(
+        JSON.stringify({ error: `分析結果のDB保存に失敗しました: ${repErr.message}` }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const logRow = {
+      user_id: user.id,
+      month,
+      model: usedModel,
+      prompt_tokens: promptTokens,
+      output_tokens: outputTokens,
+      total_tokens: totalTokens,
+      estimated_usd: Number(estimatedUsd.toFixed(6)),
+    };
+    await supabaseClient.from("ai_usage_logs").insert(logRow);
+
     return new Response(
       JSON.stringify({
+        saved: true,
         result: parsedResult,
         usage: {
           model: usedModel,
           prompt_tokens: promptTokens,
           output_tokens: outputTokens,
           total_tokens: totalTokens,
-          estimated_usd: Number(estimatedUsd.toFixed(6)),
+          estimated_usd: logRow.estimated_usd,
         },
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }

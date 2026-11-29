@@ -1116,37 +1116,41 @@
       const res = data.result || {};
       const usage = data.usage || {};
 
-      const newReport = {
-        user_id: currentUser.id,
-        month,
-        rakuten_total: toNonNegativeInt(res.rakuten_total),
-        paypay_total: toNonNegativeInt(res.paypay_total),
-        card_items: Array.isArray(res.card_items) ? res.card_items : [],
-        analysis_summary: res.analysis_summary || "",
-        next_month_goal: res.next_month_goal || "",
-        updated_at: new Date().toISOString(),
-      };
+      // Edge Function 側で DB 保存済み（data.saved === true）でない場合のみフロントから保存
+      if (!data.saved) {
+        const newReport = {
+          user_id: currentUser.id,
+          month,
+          rakuten_total: toNonNegativeInt(res.rakuten_total),
+          paypay_total: toNonNegativeInt(res.paypay_total),
+          card_items: Array.isArray(res.card_items) ? res.card_items : [],
+          analysis_summary: res.analysis_summary || "",
+          next_month_goal: res.next_month_goal || "",
+          updated_at: new Date().toISOString(),
+        };
 
-      const { error: repErr } = await supabaseClient
-        .from("ai_reports")
-        .upsert(newReport, { onConflict: "user_id,month" });
-      if (repErr) throw new Error(`分析結果の保存に失敗: ${repErr.message}`);
+        const { error: repErr } = await supabaseClient
+          .from("ai_reports")
+          .upsert(newReport, { onConflict: "user_id,month" });
+        if (repErr) throw new Error(`分析結果の保存に失敗: ${repErr.message}`);
 
-      const newLog = {
-        user_id: currentUser.id,
-        month,
-        model: usage.model || "gemini-3.8-flash",
-        prompt_tokens: usage.prompt_tokens || 0,
-        output_tokens: usage.output_tokens || 0,
-        total_tokens: usage.total_tokens || 0,
-        estimated_usd: usage.estimated_usd || 0,
-      };
-      await supabaseClient.from("ai_usage_logs").insert(newLog);
+        const newLog = {
+          user_id: currentUser.id,
+          month,
+          model: usage.model || "gemini-3.8-flash",
+          prompt_tokens: usage.prompt_tokens || 0,
+          output_tokens: usage.output_tokens || 0,
+          total_tokens: usage.total_tokens || 0,
+          estimated_usd: usage.estimated_usd || 0,
+        };
+        await supabaseClient.from("ai_usage_logs").insert(newLog);
+      }
 
+      const usedTokens = usage.total_tokens || 0;
       await loadCloudData();
       renderAiSection();
       clearAiImages();
-      el.aiStatusMsg.textContent = `解析完了！（合計 ${newLog.total_tokens.toLocaleString("ja-JP")} トークン使用）`;
+      el.aiStatusMsg.textContent = `解析完了！（合計 ${usedTokens.toLocaleString("ja-JP")} トークン使用）`;
       showToast(`${month} のAI分析を保存しました`);
     } catch (err) {
       el.aiStatusMsg.textContent = `エラー: ${err.message}`;
