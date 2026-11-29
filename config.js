@@ -9,6 +9,6 @@
  * ※ 空文字のままの場合は、従来通りブラウザ内（localStorage）のみで動作します。
  */
 window.KAKEIBO_CONFIG = {
-  SUPABASE_URL: "https://okaqtjyyirtdwoytyawd.supabase.co/rest/v1/",
+  SUPABASE_URL: "https://okaqtjyyirtdwoytyawd.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_YuuBmdn1y16a_ByyZb7EkQ_T-xjCkYR",
 };
