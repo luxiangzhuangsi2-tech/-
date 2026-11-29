@@ -1,6 +1,7 @@
 /**
  * 長期家計分析・資産推移Webアプリ メインスクリプト
- * すべてのデータはブラウザの localStorage のみに保存し、外部送信は行いません。
+ * - config.js に Supabase 設定がない場合：ブラウザの localStorage のみに保存（外部送信なし）
+ * - config.js に Supabase 設定がある場合：ログイン後に Supabase DB と自動同期
  */
 
 (() => {
@@ -8,10 +9,12 @@
 
   // localStorage 保存用キー
   const STORAGE_KEY = "kakeibo_monthly_records_v1";
+  const DAILY_STORAGE_KEY = "kakeibo_daily_records_v1";
   const INIT_FLAG_KEY = "kakeibo_initialized_v1";
 
   // 想定基準値（ルールに基づく目安）
   const BASELINE_EXPENSE = 171865;
+  const HOUSEHOLD_BUDGET = 100000;
 
   // 動作確認用の初期サンプルデータ（1件）
   const SAMPLE_RECORDS = [
@@ -41,17 +44,32 @@
 
   // アプリケーション状態
   let records = [];
+  let dailyRecords = [];
   let monthlyChartInstance = null;
   let assetsChartInstance = null;
 
+  // Supabase クライアント状態
+  let supabaseClient = null;
+  let currentUser = null;
+  let isCloudMode = false;
+
   // DOM要素キャッシュ
   const el = {
+    storageModeBadge: document.getElementById("storage-mode-badge"),
+    btnLogout: document.getElementById("btn-logout"),
+    authGate: document.getElementById("auth-gate"),
+    authForm: document.getElementById("auth-form"),
+    authEmail: document.getElementById("auth-email"),
+    authPassword: document.getElementById("auth-password"),
+    authError: document.getElementById("auth-error"),
+    appShell: document.getElementById("app-shell"),
+
     tabBtns: document.querySelectorAll(".tab-btn"),
     tabContents: document.querySelectorAll(".tab-content"),
     analysisYear: document.getElementById("analysis-year"),
     chartYearLabel: document.getElementById("chart-year-label"),
 
-    // KPI
+    // 年次KPI
     kpiAnnualIncome: document.getElementById("kpi-annual-income"),
     kpiIncomeAvg: document.getElementById("kpi-income-avg"),
     kpiAnnualExpense: document.getElementById("kpi-annual-expense"),
@@ -60,13 +78,28 @@
     kpiSavingsRate: document.getElementById("kpi-savings-rate"),
     kpiLatestAssets: document.getElementById("kpi-latest-assets"),
     kpiLatestMonth: document.getElementById("kpi-latest-month"),
-
-    // テーブル
     yearlyTbody: document.getElementById("yearly-comparison-tbody"),
+
+    // 毎日の記録（日次）
+    dailyFilterMonth: document.getElementById("daily-filter-month"),
+    dailyKpiCash: document.getElementById("daily-kpi-cash"),
+    dailyKpiCashSub: document.getElementById("daily-kpi-cash-sub"),
+    dailyKpiCount: document.getElementById("daily-kpi-count"),
+    dailyKpiWasteCount: document.getElementById("daily-kpi-waste-count"),
+    dailyKpiCleanRate: document.getElementById("daily-kpi-clean-rate"),
+    dailyFormTitle: document.getElementById("daily-form-title"),
+    dailyForm: document.getElementById("daily-form"),
+    dailyEditId: document.getElementById("daily-edit-id"),
+    dailyDate: document.getElementById("daily-date"),
+    dailyCash: document.getElementById("daily-cash"),
+    dailyMemo: document.getElementById("daily-memo"),
+    btnDailyReset: document.getElementById("btn-daily-reset"),
+    dailyRecordCount: document.getElementById("daily-record-count"),
+    dailyListTbody: document.getElementById("daily-list-tbody"),
+
+    // 月次入力フォーム・一覧
     monthlyListTbody: document.getElementById("monthly-list-tbody"),
     recordCount: document.getElementById("record-count"),
-
-    // フォーム
     form: document.getElementById("monthly-form"),
     formTitle: document.getElementById("form-title"),
     btnResetForm: document.getElementById("btn-reset-form"),
@@ -91,6 +124,7 @@
     liveAssets: document.getElementById("live-assets"),
 
     // バックアップ関連
+    backupStorageDesc: document.getElementById("backup-storage-desc"),
     btnExportJson: document.getElementById("btn-export-json"),
     btnImportTrigger: document.getElementById("btn-import-trigger"),
     inputImportJson: document.getElementById("input-import-json"),
@@ -120,7 +154,28 @@
   }
 
   /**
-   * レコードの集計値を計算して返す
+   * 今日の日付（YYYY-MM-DD）を取得
+   */
+  function getTodayString() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  /**
+   * 簡易UUID生成（ローカルモード時のID用）
+   */
+  function generateId() {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    return `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  }
+
+  /**
+   * 月次レコードの集計値を計算して返す
    */
   function calcRecordTotals(rec) {
     const totalIncome =
@@ -155,43 +210,129 @@
   }
 
   /**
-   * localStorage からデータを読み込む（初回はサンプルを投入）
+   * Supabase DB行 <-> アプリ内月次オブジェクトの変換
    */
-  function loadRecords() {
-    const initialized = localStorage.getItem(INIT_FLAG_KEY);
-    const raw = localStorage.getItem(STORAGE_KEY);
+  function dbRowToMonthly(row) {
+    return {
+      month: row.month,
+      income: {
+        salary: row.salary ?? 0,
+        transport: row.transport ?? 0,
+        other: row.other_income ?? 0,
+      },
+      expense: {
+        household: row.household ?? 0,
+        scholarship: row.scholarship ?? 0,
+        rakutenCard: row.rakuten_card ?? 0,
+        paypayCard: row.paypay_card ?? 0,
+        spot: row.spot_expense ?? 0,
+      },
+      balances: {
+        smbc: row.smbc_balance ?? 0,
+        resona: row.resona_balance ?? 0,
+        rakuten: row.rakuten_balance ?? 0,
+      },
+      memo: row.memo || "",
+      updatedAt: row.updated_at || new Date().toISOString(),
+    };
+  }
 
-    if (!initialized && !raw) {
+  function monthlyToDbRow(rec) {
+    return {
+      user_id: currentUser.id,
+      month: rec.month,
+      salary: rec.income.salary,
+      transport: rec.income.transport,
+      other_income: rec.income.other,
+      household: rec.expense.household,
+      scholarship: rec.expense.scholarship,
+      rakuten_card: rec.expense.rakutenCard,
+      paypay_card: rec.expense.paypayCard,
+      spot_expense: rec.expense.spot,
+      smbc_balance: rec.balances.smbc,
+      resona_balance: rec.balances.resona,
+      rakuten_balance: rec.balances.rakuten,
+      memo: rec.memo,
+      updated_at: rec.updatedAt || new Date().toISOString(),
+    };
+  }
+
+  function dbRowToDaily(row) {
+    return {
+      id: row.id,
+      date: row.date,
+      cashAmount: row.cash_amount ?? 0,
+      isWasteful: Boolean(row.is_wasteful),
+      memo: row.memo || "",
+      updatedAt: row.updated_at || new Date().toISOString(),
+    };
+  }
+
+  /**
+   * データの並び替え
+   */
+  function sortAllRecords() {
+    records.sort((a, b) => a.month.localeCompare(b.month));
+    dailyRecords.sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  /**
+   * localStorage からの読み込み・保存
+   */
+  function loadLocalData() {
+    const initialized = localStorage.getItem(INIT_FLAG_KEY);
+    const rawMonthly = localStorage.getItem(STORAGE_KEY);
+    const rawDaily = localStorage.getItem(DAILY_STORAGE_KEY);
+
+    if (!initialized && !rawMonthly) {
       records = JSON.parse(JSON.stringify(SAMPLE_RECORDS));
-      saveRecords();
-      localStorage.setItem(INIT_FLAG_KEY, "1");
+      dailyRecords = [];
+      saveLocalData();
       return;
     }
 
     try {
-      const parsed = JSON.parse(raw || "[]");
-      records = Array.isArray(parsed) ? parsed : [];
-    } catch (e) {
-      console.error("保存データの読み込みに失敗しました:", e);
+      const parsedM = JSON.parse(rawMonthly || "[]");
+      records = Array.isArray(parsedM) ? parsedM : [];
+    } catch {
       records = [];
     }
-    sortRecords();
+
+    try {
+      const parsedD = JSON.parse(rawDaily || "[]");
+      dailyRecords = Array.isArray(parsedD) ? parsedD : [];
+    } catch {
+      dailyRecords = [];
+    }
+    sortAllRecords();
   }
 
-  /**
-   * localStorage にデータを保存
-   */
-  function saveRecords() {
-    sortRecords();
+  function saveLocalData() {
+    sortAllRecords();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+    localStorage.setItem(DAILY_STORAGE_KEY, JSON.stringify(dailyRecords));
     localStorage.setItem(INIT_FLAG_KEY, "1");
   }
 
   /**
-   * 年月昇順にソート
+   * Supabase からのデータ読み込み
    */
-  function sortRecords() {
-    records.sort((a, b) => a.month.localeCompare(b.month));
+  async function loadCloudData() {
+    const [mRes, dRes] = await Promise.all([
+      supabaseClient.from("monthly_records").select("*").order("month", { ascending: true }),
+      supabaseClient.from("daily_records").select("*").order("date", { ascending: false }),
+    ]);
+
+    if (mRes.error) {
+      throw new Error(`月次データの取得に失敗: ${mRes.error.message}`);
+    }
+    if (dRes.error) {
+      throw new Error(`日次データの取得に失敗: ${dRes.error.message}`);
+    }
+
+    records = (mRes.data || []).map(dbRowToMonthly);
+    dailyRecords = (dRes.data || []).map(dbRowToDaily);
+    sortAllRecords();
   }
 
   /**
@@ -207,7 +348,7 @@
   }
 
   /**
-   * フォームのリアルタイム計算を更新
+   * フォームのリアルタイム計算を更新（月次）
    */
   function updateLiveSummary() {
     const income =
@@ -234,11 +375,10 @@
   }
 
   /**
-   * フォームを新規入力状態にリセット
+   * 月次フォームのリセット
    */
   function resetForm() {
     el.form.reset();
-    // デフォルトで今月または最新月の翌月などを設定してもよいが、現在年月を設定
     const now = new Date();
     const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     el.inputMonth.value = ym;
@@ -259,7 +399,21 @@
   }
 
   /**
-   * 指定月のデータをフォームに読み込んで編集状態にする
+   * 日次フォームのリセット
+   */
+  function resetDailyForm() {
+    el.dailyForm.reset();
+    el.dailyEditId.value = "";
+    el.dailyDate.value = getTodayString();
+    el.dailyCash.value = 0;
+    el.dailyMemo.value = "";
+    const noWasteRadio = document.querySelector('input[name="daily-waste"][value="false"]');
+    if (noWasteRadio) noWasteRadio.checked = true;
+    el.dailyFormTitle.textContent = "今日の記録を追加";
+  }
+
+  /**
+   * 月次データの編集読み込み
    */
   function editRecord(month) {
     const rec = records.find((r) => r.month === month);
@@ -286,16 +440,72 @@
   }
 
   /**
-   * 指定月のデータを削除
+   * 月次データの削除
    */
-  function deleteRecord(month) {
+  async function deleteRecord(month) {
     if (!confirm(`${month} のデータを削除してもよろしいですか？`)) {
       return;
     }
+
+    if (isCloudMode) {
+      const { error } = await supabaseClient
+        .from("monthly_records")
+        .delete()
+        .eq("month", month);
+      if (error) {
+        alert(`削除に失敗しました: ${error.message}`);
+        return;
+      }
+    }
+
     records = records.filter((r) => r.month !== month);
-    saveRecords();
+    if (!isCloudMode) saveLocalData();
     renderAll();
     showToast(`${month} のデータを削除しました`);
+  }
+
+  /**
+   * 日次データの編集読み込み
+   */
+  function editDailyRecord(id) {
+    const rec = dailyRecords.find((r) => r.id === id);
+    if (!rec) return;
+
+    el.dailyEditId.value = rec.id;
+    el.dailyDate.value = rec.date;
+    el.dailyCash.value = rec.cashAmount;
+    el.dailyMemo.value = rec.memo || "";
+    const radio = document.querySelector(
+      `input[name="daily-waste"][value="${rec.isWasteful ? "true" : "false"}"]`
+    );
+    if (radio) radio.checked = true;
+
+    el.dailyFormTitle.textContent = `日次記録の編集（${rec.date}）`;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  /**
+   * 日次データの削除
+   */
+  async function deleteDailyRecord(id) {
+    const rec = dailyRecords.find((r) => r.id === id);
+    if (!rec) return;
+    if (!confirm(`${rec.date}（${formatYen(rec.cashAmount)}）の記録を削除しますか？`)) {
+      return;
+    }
+
+    if (isCloudMode) {
+      const { error } = await supabaseClient.from("daily_records").delete().eq("id", id);
+      if (error) {
+        alert(`削除に失敗しました: ${error.message}`);
+        return;
+      }
+    }
+
+    dailyRecords = dailyRecords.filter((r) => r.id !== id);
+    if (!isCloudMode) saveLocalData();
+    renderDailySection();
+    showToast("日次記録を削除しました");
   }
 
   /**
@@ -332,7 +542,6 @@
     const selectedYear = el.analysisYear.value;
     el.chartYearLabel.textContent = selectedYear;
 
-    // 選択年のレコード集計
     const yearRecords = records.filter((r) => r.month.startsWith(`${selectedYear}-`));
     let sumIncome = 0;
     let sumExpense = 0;
@@ -356,7 +565,6 @@
     el.kpiAnnualBalance.className = `kpi-value ${sumBalance >= 0 ? "surplus" : "deficit"}`;
     el.kpiSavingsRate.textContent = `貯蓄率 ${savingsRate}%`;
 
-    // 全期間での最新総資産
     if (records.length > 0) {
       const latest = records[records.length - 1];
       const latestTotals = calcRecordTotals(latest);
@@ -381,7 +589,6 @@
       return;
     }
 
-    // 年ごとにグループ化
     const byYear = {};
     records.forEach((rec) => {
       const y = rec.month.slice(0, 4);
@@ -433,7 +640,6 @@
     monthlyFallback.hidden = true;
     assetsFallback.hidden = true;
 
-    // 1. 選択年の月別収支グラフ（1月〜12月）
     const monthLabels = Array.from({ length: 12 }, (_, i) => `${i + 1}月`);
     const incomeSeries = new Array(12).fill(0);
     const expenseSeries = new Array(12).fill(0);
@@ -452,9 +658,7 @@
       });
 
     const ctxMonthly = document.getElementById("monthlyChart").getContext("2d");
-    if (monthlyChartInstance) {
-      monthlyChartInstance.destroy();
-    }
+    if (monthlyChartInstance) monthlyChartInstance.destroy();
     monthlyChartInstance = new Chart(ctxMonthly, {
       data: {
         labels: monthLabels,
@@ -498,7 +702,6 @@
       },
     });
 
-    // 2. 全期間 3口座総資産推移グラフ
     const assetLabels = records.map((r) => r.month);
     const smbcSeries = records.map((r) => r.balances?.smbc || 0);
     const resonaSeries = records.map((r) => r.balances?.resona || 0);
@@ -506,9 +709,7 @@
     const totalAssetSeries = records.map((r) => calcRecordTotals(r).totalAssets);
 
     const ctxAssets = document.getElementById("assetsChart").getContext("2d");
-    if (assetsChartInstance) {
-      assetsChartInstance.destroy();
-    }
+    if (assetsChartInstance) assetsChartInstance.destroy();
     assetsChartInstance = new Chart(ctxAssets, {
       data: {
         labels: assetLabels,
@@ -563,6 +764,92 @@
   }
 
   /**
+   * 毎日の記録セクションを描画
+   */
+  function renderDailySection() {
+    const filterMonth = el.dailyFilterMonth.value || getTodayString().slice(0, 7);
+    const filtered = dailyRecords.filter((r) => r.date.startsWith(filterMonth));
+
+    let sumCash = 0;
+    let wasteCount = 0;
+    filtered.forEach((r) => {
+      sumCash += r.cashAmount || 0;
+      if (r.isWasteful) wasteCount += 1;
+    });
+
+    const totalCount = filtered.length;
+    const cleanCount = totalCount - wasteCount;
+    const cleanRate = totalCount > 0 ? ((cleanCount / totalCount) * 100).toFixed(1) : "100.0";
+    const diffBudget = HOUSEHOLD_BUDGET - sumCash;
+
+    el.dailyKpiCash.textContent = formatYen(sumCash);
+    el.dailyKpiCashSub.textContent =
+      diffBudget >= 0
+        ? `家計10万の残り目安: ${formatYen(diffBudget)}`
+        : `家計10万を超過: ${formatYen(Math.abs(diffBudget))}`;
+
+    el.dailyKpiCount.textContent = `${totalCount}件`;
+    el.dailyKpiWasteCount.textContent = `無駄遣いあり: ${wasteCount}回`;
+    el.dailyKpiCleanRate.textContent = `${cleanRate}%`;
+
+    el.dailyRecordCount.textContent = `${filtered.length}件`;
+    el.dailyListTbody.innerHTML = "";
+
+    if (filtered.length === 0) {
+      el.dailyListTbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;">${filterMonth} の記録はまだありません</td></tr>`;
+      return;
+    }
+
+    filtered.forEach((rec) => {
+      const tr = document.createElement("tr");
+
+      const dateTd = document.createElement("td");
+      dateTd.innerHTML = `<strong>${rec.date}</strong>`;
+
+      const cashTd = document.createElement("td");
+      cashTd.className = "num expense";
+      cashTd.textContent = formatYen(rec.cashAmount);
+
+      const wasteTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = `badge-waste ${rec.isWasteful ? "ng" : "ok"}`;
+      badge.textContent = rec.isWasteful ? "あり" : "なし";
+      wasteTd.appendChild(badge);
+
+      const memoTd = document.createElement("td");
+      memoTd.className = "memo-cell";
+      memoTd.textContent = rec.memo || "-";
+
+      const actionTd = document.createElement("td");
+      const btnWrap = document.createElement("div");
+      btnWrap.className = "action-btns";
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-sm btn-outline";
+      editBtn.textContent = "編集";
+      editBtn.addEventListener("click", () => editDailyRecord(rec.id));
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-sm btn-danger-outline";
+      delBtn.textContent = "削除";
+      delBtn.addEventListener("click", () => deleteDailyRecord(rec.id));
+
+      btnWrap.appendChild(editBtn);
+      btnWrap.appendChild(delBtn);
+      actionTd.appendChild(btnWrap);
+
+      tr.appendChild(dateTd);
+      tr.appendChild(cashTd);
+      tr.appendChild(wasteTd);
+      tr.appendChild(memoTd);
+      tr.appendChild(actionTd);
+      el.dailyListTbody.appendChild(tr);
+    });
+  }
+
+  /**
    * 月次データ一覧テーブルを描画
    */
   function renderMonthlyList() {
@@ -574,13 +861,11 @@
       return;
     }
 
-    // 新しい年月が上に来るように逆順表示
     const descRecords = [...records].reverse();
     descRecords.forEach((rec) => {
       const t = calcRecordTotals(rec);
       const tr = document.createElement("tr");
 
-      // XSS防止のためメモはテキストノードとして扱う
       const memoTd = document.createElement("td");
       memoTd.className = "memo-cell";
       memoTd.textContent = rec.memo || "-";
@@ -624,13 +909,14 @@
    */
   function renderAll() {
     renderDashboard();
+    renderDailySection();
     renderMonthlyList();
   }
 
   /**
-   * フォーム送信（新規登録・上書き更新）
+   * 月次フォーム送信（新規登録・上書き更新）
    */
-  function handleFormSubmit(e) {
+  async function handleFormSubmit(e) {
     e.preventDefault();
     const month = el.inputMonth.value;
     if (!/^\d{4}-\d{2}$/.test(month)) {
@@ -661,6 +947,16 @@
       updatedAt: new Date().toISOString(),
     };
 
+    if (isCloudMode) {
+      const { error } = await supabaseClient
+        .from("monthly_records")
+        .upsert(monthlyToDbRow(newRecord), { onConflict: "user_id,month" });
+      if (error) {
+        alert(`保存に失敗しました: ${error.message}`);
+        return;
+      }
+    }
+
     const existingIdx = records.findIndex((r) => r.month === month);
     if (existingIdx >= 0) {
       records[existingIdx] = newRecord;
@@ -670,27 +966,108 @@
       showToast(`${month} のデータを新規保存しました`);
     }
 
-    saveRecords();
+    if (!isCloudMode) saveLocalData();
     renderAll();
     el.formTitle.textContent = `月次データの編集（${month}）`;
   }
 
   /**
-   * JSONエクスポート
+   * 毎日の記録フォーム送信
+   */
+  async function handleDailySubmit(e) {
+    e.preventDefault();
+    const date = el.dailyDate.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      alert("日付を正しく入力してください。");
+      return;
+    }
+
+    const editId = el.dailyEditId.value;
+    const cashAmount = toNonNegativeInt(el.dailyCash.value);
+    const wasteRadio = document.querySelector('input[name="daily-waste"]:checked');
+    const isWasteful = wasteRadio ? wasteRadio.value === "true" : false;
+    const memo = el.dailyMemo.value.trim();
+    const updatedAt = new Date().toISOString();
+
+    if (isCloudMode) {
+      if (editId) {
+        const { data, error } = await supabaseClient
+          .from("daily_records")
+          .update({ date, cash_amount: cashAmount, is_wasteful: isWasteful, memo, updated_at: updatedAt })
+          .eq("id", editId)
+          .select()
+          .single();
+        if (error) {
+          alert(`更新に失敗しました: ${error.message}`);
+          return;
+        }
+        const idx = dailyRecords.findIndex((r) => r.id === editId);
+        if (idx >= 0) dailyRecords[idx] = dbRowToDaily(data);
+        showToast(`${date} の記録を更新しました`);
+      } else {
+        const { data, error } = await supabaseClient
+          .from("daily_records")
+          .insert({
+            user_id: currentUser.id,
+            date,
+            cash_amount: cashAmount,
+            is_wasteful: isWasteful,
+            memo,
+            updated_at: updatedAt,
+          })
+          .select()
+          .single();
+        if (error) {
+          alert(`保存に失敗しました: ${error.message}`);
+          return;
+        }
+        dailyRecords.unshift(dbRowToDaily(data));
+        showToast(`${date} の記録を保存しました`);
+      }
+    } else {
+      if (editId) {
+        const idx = dailyRecords.findIndex((r) => r.id === editId);
+        if (idx >= 0) {
+          dailyRecords[idx] = { id: editId, date, cashAmount, isWasteful, memo, updatedAt };
+        }
+        showToast(`${date} の記録を更新しました`);
+      } else {
+        dailyRecords.unshift({
+          id: generateId(),
+          date,
+          cashAmount,
+          isWasteful,
+          memo,
+          updatedAt,
+        });
+        showToast(`${date} の記録を保存しました`);
+      }
+      saveLocalData();
+    }
+
+    sortAllRecords();
+    el.dailyFilterMonth.value = date.slice(0, 7);
+    resetDailyForm();
+    renderDailySection();
+  }
+
+  /**
+   * JSONエクスポート（月次＋日次）
    */
   function handleExportJson() {
     const payload = {
       app: "kakeibo-app",
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       records,
+      dailyRecords,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    const today = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const today = getTodayString().replace(/-/g, "");
     a.href = url;
     a.download = `kakeibo-backup-${today}.json`;
     document.body.appendChild(a);
@@ -701,46 +1078,83 @@
   }
 
   /**
-   * JSONインポート
+   * JSONインポート（v1・v2両対応）
    */
   function handleImportJson(e) {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        const importedRecords = Array.isArray(parsed)
+        const importedMonthly = Array.isArray(parsed)
           ? parsed
           : Array.isArray(parsed.records)
           ? parsed.records
           : null;
 
-        if (!importedRecords) {
+        if (!importedMonthly) {
           throw new Error("不正なJSON形式です");
         }
 
-        // 最低限のフォーマット検証
-        const valid = importedRecords.every(
+        const validMonthly = importedMonthly.every(
           (r) => r && typeof r.month === "string" && /^\d{4}-\d{2}$/.test(r.month)
         );
-        if (!valid) {
+        if (!validMonthly) {
           throw new Error("年月フォーマット（YYYY-MM）が含まれていません");
         }
 
+        const importedDaily = Array.isArray(parsed.dailyRecords) ? parsed.dailyRecords : [];
+
         if (
           !confirm(
-            `${importedRecords.length}件のデータを復元します。現在のデータは上書きされますがよろしいですか？`
+            `月次 ${importedMonthly.length}件・日次 ${importedDaily.length}件のデータを復元します。現在のデータは上書きされますがよろしいですか？`
           )
         ) {
           return;
         }
 
-        records = importedRecords;
-        saveRecords();
+        if (isCloudMode) {
+          // 既存データを置き換える
+          await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
+          await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
+
+          if (importedMonthly.length > 0) {
+            const { error: mErr } = await supabaseClient
+              .from("monthly_records")
+              .insert(importedMonthly.map(monthlyToDbRow));
+            if (mErr) throw new Error(mErr.message);
+          }
+
+          if (importedDaily.length > 0) {
+            const rows = importedDaily.map((d) => ({
+              user_id: currentUser.id,
+              date: d.date,
+              cash_amount: toNonNegativeInt(d.cashAmount),
+              is_wasteful: Boolean(d.isWasteful),
+              memo: d.memo || "",
+              updated_at: d.updatedAt || new Date().toISOString(),
+            }));
+            const { error: dErr } = await supabaseClient.from("daily_records").insert(rows);
+            if (dErr) throw new Error(dErr.message);
+          }
+          await loadCloudData();
+        } else {
+          records = importedMonthly;
+          dailyRecords = importedDaily.map((d) => ({
+            id: d.id || generateId(),
+            date: d.date,
+            cashAmount: toNonNegativeInt(d.cashAmount),
+            isWasteful: Boolean(d.isWasteful),
+            memo: d.memo || "",
+            updatedAt: d.updatedAt || new Date().toISOString(),
+          }));
+          saveLocalData();
+        }
+
         renderAll();
-        showToast(`${records.length}件のデータを復元しました`);
+        showToast(`データを復元しました`);
       } catch (err) {
         alert(`復元に失敗しました: ${err.message}`);
       } finally {
@@ -753,34 +1167,136 @@
   /**
    * サンプルデータへリセット
    */
-  function handleRestoreSample() {
+  async function handleRestoreSample() {
     if (
       !confirm(
-        "現在のデータを消去し、初期サンプルデータ（2026-11）のみの状態に戻しますか？"
+        "現在の月次・日次データを消去し、初期サンプルデータ（2026-11）のみの状態に戻しますか？"
       )
     ) {
       return;
     }
-    records = JSON.parse(JSON.stringify(SAMPLE_RECORDS));
-    saveRecords();
+    const sampleCopy = JSON.parse(JSON.stringify(SAMPLE_RECORDS));
+
+    if (isCloudMode) {
+      await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
+      await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
+      const { error } = await supabaseClient
+        .from("monthly_records")
+        .insert(sampleCopy.map(monthlyToDbRow));
+      if (error) {
+        alert(`リセットに失敗しました: ${error.message}`);
+        return;
+      }
+      await loadCloudData();
+    } else {
+      records = sampleCopy;
+      dailyRecords = [];
+      saveLocalData();
+    }
+
     renderAll();
     resetForm();
+    resetDailyForm();
     showToast("サンプルデータにリセットしました");
+  }
+
+  /**
+   * 認証状態のUI反映
+   */
+  function updateStorageBadge() {
+    if (isCloudMode) {
+      el.storageModeBadge.textContent = "☁️ クラウドDB同期中";
+      el.storageModeBadge.classList.add("cloud");
+      el.backupStorageDesc.textContent =
+        "現在 Supabase（クラウドDB）と自動同期中です。万が一に備えてJSONファイルでのバックアップ保存・復元も可能です。";
+    } else {
+      el.storageModeBadge.textContent = "🔒 ローカル保存のみ";
+      el.storageModeBadge.classList.remove("cloud");
+      el.backupStorageDesc.textContent =
+        "入力したデータはすべてブラウザ内（localStorage）にのみ保存され、外部サーバーへ送信されません。定期的にJSONファイルでバックアップを保存してください。";
+    }
+  }
+
+  /**
+   * ログイン処理（Supabaseモード時）
+   */
+  async function handleLogin(e) {
+    e.preventDefault();
+    el.authError.hidden = true;
+    const email = el.authEmail.value.trim();
+    const password = el.authPassword.value;
+
+    const { data, error } = await supabaseClient.auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) {
+      el.authError.textContent = `ログインに失敗しました: ${error.message}`;
+      el.authError.hidden = false;
+      return;
+    }
+
+    currentUser = data.user;
+    await enterAuthenticatedApp();
+    showToast("ログインしました");
+  }
+
+  /**
+   * ログアウト処理
+   */
+  async function handleLogout() {
+    if (!supabaseClient) return;
+    await supabaseClient.auth.signOut();
+    currentUser = null;
+    records = [];
+    dailyRecords = [];
+    el.appShell.hidden = true;
+    el.btnLogout.hidden = true;
+    el.authGate.hidden = false;
+    el.authPassword.value = "";
+    showToast("ログアウトしました");
+  }
+
+  /**
+   * ログイン後のアプリ表示
+   */
+  async function enterAuthenticatedApp() {
+    el.authGate.hidden = true;
+    el.appShell.hidden = false;
+    el.btnLogout.hidden = false;
+    try {
+      await loadCloudData();
+    } catch (err) {
+      alert(err.message);
+    }
+    resetForm();
+    resetDailyForm();
+    renderAll();
   }
 
   /**
    * イベントリスナー登録と初期化
    */
-  function init() {
-    loadRecords();
+  async function init() {
+    const cfg = window.KAKEIBO_CONFIG || {};
+    const hasSupabaseConfig =
+      Boolean(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) &&
+      typeof window.supabase !== "undefined";
+
+    isCloudMode = hasSupabaseConfig;
+    updateStorageBadge();
+
+    // 表示月の初期値（今月）
+    el.dailyFilterMonth.value = getTodayString().slice(0, 7);
 
     // タブ切り替え
     el.tabBtns.forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
-    // 年選択変更
+    // 年選択・日次月選択変更
     el.analysisYear.addEventListener("change", renderDashboard);
+    el.dailyFilterMonth.addEventListener("change", renderDailySection);
 
     // フォーム入力値変更時のリアルタイム自動計算
     const liveInputs = [
@@ -803,14 +1319,40 @@
     el.form.addEventListener("submit", handleFormSubmit);
     el.btnResetForm.addEventListener("click", resetForm);
 
+    el.dailyForm.addEventListener("submit", handleDailySubmit);
+    el.btnDailyReset.addEventListener("click", resetDailyForm);
+
     // バックアップ・復元
     el.btnExportJson.addEventListener("click", handleExportJson);
     el.btnImportTrigger.addEventListener("click", () => el.inputImportJson.click());
     el.inputImportJson.addEventListener("change", handleImportJson);
     el.btnRestoreSample.addEventListener("click", handleRestoreSample);
 
-    resetForm();
-    renderAll();
+    // 認証イベント
+    el.authForm.addEventListener("submit", handleLogin);
+    el.btnLogout.addEventListener("click", handleLogout);
+
+    if (isCloudMode) {
+      supabaseClient = window.supabase.createClient(
+        cfg.SUPABASE_URL,
+        cfg.SUPABASE_ANON_KEY
+      );
+      const { data } = await supabaseClient.auth.getSession();
+      if (data?.session?.user) {
+        currentUser = data.session.user;
+        await enterAuthenticatedApp();
+      } else {
+        el.appShell.hidden = true;
+        el.authGate.hidden = false;
+      }
+    } else {
+      el.authGate.hidden = true;
+      el.appShell.hidden = false;
+      loadLocalData();
+      resetForm();
+      resetDailyForm();
+      renderAll();
+    }
   }
 
   document.addEventListener("DOMContentLoaded", init);
