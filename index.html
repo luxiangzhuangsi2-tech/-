@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>長期家計分析・資産推移Webアプリ</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- Chart.js CDN（グラフ描画用） -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <!-- ヘッダー -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="header-title">
+        <h1>長期家計分析・資産推移</h1>
+        <p class="subtitle">引落日基準（25日給料・27日引落）／ 完全ローカル保存（外部送信なし）</p>
+      </div>
+      <div class="header-actions">
+        <span class="privacy-badge" title="データはブラウザのlocalStorageにのみ保存されます">🔒 ローカル保存のみ</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ナビゲーションタブ -->
+  <nav class="tab-nav">
+    <div class="tab-nav-inner">
+      <button class="tab-btn active" data-tab="dashboard">📊 年次分析・推移</button>
+      <button class="tab-btn" data-tab="entry">📝 月次入力・一覧</button>
+      <button class="tab-btn" data-tab="rules">⚙️ ルール・バックアップ</button>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- ==========================================
+         タブ1: ダッシュボード（年次分析・数年推移）
+         ========================================== -->
+    <section id="tab-dashboard" class="tab-content active">
+      <!-- 最新月・基準比較サマリー -->
+      <div class="section-header">
+        <h2>年次サマリー＆推移</h2>
+        <div class="year-selector-wrap">
+          <label for="analysis-year">分析対象年：</label>
+          <select id="analysis-year"></select>
+        </div>
+      </div>
+
+      <!-- 年次KPIカード -->
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">年間 総収入</div>
+          <div class="kpi-value income" id="kpi-annual-income">¥0</div>
+          <div class="kpi-sub" id="kpi-income-avg">月平均 ¥0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">年間 総支出</div>
+          <div class="kpi-value expense" id="kpi-annual-expense">¥0</div>
+          <div class="kpi-sub" id="kpi-expense-avg">月平均 ¥0（基準 ¥171,865）</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">年間 純貯蓄額（黒字/赤字）</div>
+          <div class="kpi-value" id="kpi-annual-balance">¥0</div>
+          <div class="kpi-sub" id="kpi-savings-rate">貯蓄率 0.0%</div>
+        </div>
+        <div class="kpi-card highlight">
+          <div class="kpi-label">最新 総資産（3口座計）</div>
+          <div class="kpi-value total-asset" id="kpi-latest-assets">¥0</div>
+          <div class="kpi-sub" id="kpi-latest-month">対象月: -</div>
+        </div>
+      </div>
+
+      <!-- グラフエリア -->
+      <div class="charts-grid">
+        <div class="card chart-card">
+          <div class="card-header">
+            <h3>選択年の月別収支推移（<span id="chart-year-label">-</span>年）</h3>
+          </div>
+          <div class="chart-wrapper">
+            <canvas id="monthlyChart"></canvas>
+          </div>
+          <p class="chart-fallback-msg" id="monthlyChartFallback" hidden>
+            ※ グラフライブラリ（Chart.js）を読み込めませんでした。オフライン環境の場合は数値テーブルをご参照ください。
+          </p>
+        </div>
+
+        <div class="card chart-card">
+          <div class="card-header">
+            <h3>3口座 総資産推移（全期間）</h3>
+          </div>
+          <div class="chart-wrapper">
+            <canvas id="assetsChart"></canvas>
+          </div>
+          <p class="chart-fallback-msg" id="assetsChartFallback" hidden>
+            ※ グラフライブラリ（Chart.js）を読み込めませんでした。
+          </p>
+        </div>
+      </div>
+
+      <!-- 全期間 年次比較表 -->
+      <div class="card">
+        <div class="card-header">
+          <h3>全期間 年次比較表</h3>
+        </div>
+        <div class="table-responsive">
+          <table class="data-table" id="yearly-comparison-table">
+            <thead>
+              <tr>
+                <th>年</th>
+                <th>登録月数</th>
+                <th class="num">総収入</th>
+                <th class="num">総支出</th>
+                <th class="num">純貯蓄額</th>
+                <th class="num">貯蓄率</th>
+                <th class="num">年末（最新）総資産</th>
+              </tr>
+            </thead>
+            <tbody id="yearly-comparison-tbody">
+              <!-- JSで描画 -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==========================================
+         タブ2: 月次確定データ入力・一覧
+         ========================================== -->
+    <section id="tab-entry" class="tab-content">
+      <div class="entry-layout">
+        <!-- 左：入力フォーム -->
+        <div class="card form-card">
+          <div class="card-header">
+            <h2 id="form-title">月次確定データ入力</h2>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-reset-form">新規入力に切替</button>
+          </div>
+
+          <form id="monthly-form">
+            <div class="form-group">
+              <label for="input-month">対象年月（YYYY-MM） <span class="required">*</span></label>
+              <input type="month" id="input-month" required>
+              <small class="help-text">※ 25日給料・27日引落・月初家計10万を基準にその月の確定収支として入力します。</small>
+            </div>
+
+            <!-- リアルタイム自動計算バー -->
+            <div class="live-summary-box">
+              <div class="live-item">
+                <span>確定収入</span>
+                <strong id="live-income" class="income">¥0</strong>
+              </div>
+              <div class="live-item">
+                <span>確定支出</span>
+                <strong id="live-expense" class="expense">¥0</strong>
+              </div>
+              <div class="live-item">
+                <span>確定黒字（赤字）</span>
+                <strong id="live-balance">¥0</strong>
+              </div>
+              <div class="live-item">
+                <span>月末総資産（3口座）</span>
+                <strong id="live-assets" class="total-asset">¥0</strong>
+              </div>
+            </div>
+
+            <fieldset class="form-section">
+              <legend>収入（25日給料など）</legend>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="in-salary">給与（三井住友）</label>
+                  <input type="number" id="in-salary" min="0" step="1" value="0" placeholder="例: 200000">
+                </div>
+                <div class="form-group">
+                  <label for="in-transport">立替交通費（りそな）</label>
+                  <input type="number" id="in-transport" min="0" step="1" value="0" placeholder="例: 6000">
+                </div>
+                <div class="form-group">
+                  <label for="in-other">その他臨時収入</label>
+                  <input type="number" id="in-other" min="0" step="1" value="0" placeholder="例: 0">
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="form-section">
+              <legend>支出（月初家計・27日引落など）</legend>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="out-household">家計（基本10万）</label>
+                  <input type="number" id="out-household" min="0" step="1" value="100000">
+                </div>
+                <div class="form-group">
+                  <label for="out-scholarship">奨学金</label>
+                  <input type="number" id="out-scholarship" min="0" step="1" value="0">
+                </div>
+                <div class="form-group">
+                  <label for="out-rakuten">楽天カード引落額</label>
+                  <input type="number" id="out-rakuten" min="0" step="1" value="0">
+                </div>
+                <div class="form-group">
+                  <label for="out-paypay">PayPayカード引落額</label>
+                  <input type="number" id="out-paypay" min="0" step="1" value="0">
+                </div>
+                <div class="form-group">
+                  <label for="out-spot">スポット年払い・その他</label>
+                  <input type="number" id="out-spot" min="0" step="1" value="0">
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="form-section">
+              <legend>精算後口座残高（月末時点）</legend>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="bal-smbc">① 三井住友銀行</label>
+                  <input type="number" id="bal-smbc" min="0" step="1" value="0">
+                </div>
+                <div class="form-group">
+                  <label for="bal-resona">② りそな銀行</label>
+                  <input type="number" id="bal-resona" min="0" step="1" value="0">
+                </div>
+                <div class="form-group">
+                  <label for="bal-rakuten">③ 楽天銀行</label>
+                  <input type="number" id="bal-rakuten" min="0" step="1" value="0">
+                </div>
+              </div>
+            </fieldset>
+
+            <div class="form-group">
+              <label for="input-memo">メモ（予算超過の原因や振り返り）</label>
+              <textarea id="input-memo" rows="2" placeholder="例: カード利用が想定枠42,000円内に収まった。"></textarea>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="btn-save">この内容で保存する</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- 右/下：登録済みデータ一覧 -->
+        <div class="card list-card">
+          <div class="card-header">
+            <h2>登録済み月次データ一覧</h2>
+            <span class="record-count" id="record-count">0件</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table" id="monthly-list-table">
+              <thead>
+                <tr>
+                  <th>年月</th>
+                  <th class="num">確定収入</th>
+                  <th class="num">確定支出</th>
+                  <th class="num">確定収支</th>
+                  <th class="num">総資産（3口座）</th>
+                  <th>メモ</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="monthly-list-tbody">
+                <!-- JSで描画 -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==========================================
+         タブ3: ルール確認・JSONバックアップ/復元
+         ========================================== -->
+    <section id="tab-rules" class="tab-content">
+      <div class="rules-grid">
+        <!-- 家計管理ルール -->
+        <div class="card">
+          <div class="card-header">
+            <h2>📌 独自家計管理ルール（備忘録）</h2>
+          </div>
+          <div class="rules-body">
+            <h3>1. 引落日基準の計上ルール</h3>
+            <ul>
+              <li>実際のカード利用日ではなく、<strong>口座からお金が動いた日（25日給料・27日引落）</strong>をその月の確定収支とします。</li>
+              <li>月初に出金する<strong>家計10万円</strong>は当月分の支出に含めます。</li>
+            </ul>
+
+            <h3>2. 想定手取り・基準予算</h3>
+            <ul>
+              <li>想定手取り基準：<strong>170,000円</strong></li>
+              <li>基準支出合計：<strong>171,865円</strong>（基本生活費・固定費計 129,865円 ＋ カード通常枠 42,000円）</li>
+            </ul>
+
+            <h3>3. 3口座の役割</h3>
+            <div class="account-roles">
+              <div class="role-box">
+                <strong>① 三井住友銀行</strong>
+                <p>給与受取・固定費引落・住民税用予備費</p>
+              </div>
+              <div class="role-box">
+                <strong>② りそな銀行</strong>
+                <p>立替交通費の入金 ＋ 三井住友からの振替で毎月 +10,000円積立</p>
+              </div>
+              <div class="role-box">
+                <strong>③ 楽天銀行</strong>
+                <p>翌月27日カード引落用プール</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- バックアップ・復元 -->
+        <div class="card">
+          <div class="card-header">
+            <h2>💾 データバックアップ＆復元（JSON）</h2>
+          </div>
+          <div class="backup-body">
+            <p class="backup-desc">
+              入力したデータはすべてお使いのブラウザ内（<code>localStorage</code>）にのみ保存され、外部サーバーへ送信されることはありません。<br>
+              PCの買い替えやブラウザのキャッシュ消去に備え、定期的にJSONファイルでバックアップを保存してください。
+            </p>
+
+            <div class="backup-actions">
+              <div class="backup-box">
+                <h3>エクスポート（バックアップ保存）</h3>
+                <p>現在の全データをJSONファイルとしてダウンロードします。</p>
+                <button type="button" class="btn btn-primary" id="btn-export-json">JSONファイルをダウンロード</button>
+              </div>
+
+              <div class="backup-box">
+                <h3>インポート（データ復元）</h3>
+                <p>保存したJSONファイルを選択してデータを復元します（現在のデータは上書きされます）。</p>
+                <input type="file" id="input-import-json" accept=".json,application/json" hidden>
+                <button type="button" class="btn btn-outline" id="btn-import-trigger">JSONファイルを選択して復元</button>
+              </div>
+
+              <div class="backup-box danger-zone">
+                <h3>サンプルデータのリセット</h3>
+                <p>動作確認用の初期サンプルデータ（2026-11）のみの状態に戻します。</p>
+                <button type="button" class="btn btn-danger-outline" id="btn-restore-sample">サンプルデータに戻す</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- トースト通知 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
