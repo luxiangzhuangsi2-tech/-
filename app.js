@@ -1,43 +1,34 @@
 /**
- * 長期家計分析・資産推移Webアプリ メインスクリプト
- * - config.js に Supabase 設定がない場合：ブラウザの localStorage のみに保存（外部送信なし）
- * - config.js に Supabase 設定がある場合：ログイン後に Supabase DB と自動同期
+ * 長期家計分析・資産推移Webアプリ メインスクリプト（リファクタリング・軽量化版）
+ * - 機能: 年次・月次分析、予算診断、円グラフ、NISA管理、毎日記録、AI明細読取、年払い予定
  */
 
 (() => {
   "use strict";
 
-  // localStorage 保存用キー
-  const STORAGE_KEY = "kakeibo_monthly_records_v1";
-  const DAILY_STORAGE_KEY = "kakeibo_daily_records_v1";
-  const AI_REPORTS_STORAGE_KEY = "kakeibo_ai_reports_v1";
-  const INIT_FLAG_KEY = "kakeibo_initialized_v1";
+  const STORAGE_KEYS = {
+    monthly: "kakeibo_monthly_records_v1",
+    daily: "kakeibo_daily_records_v1",
+    aiReports: "kakeibo_ai_reports_v1",
+    events: "kakeibo_special_events_v1",
+    initFlag: "kakeibo_initialized_v1",
+  };
 
-  // 想定基準値（ルールに基づく目安）
-  const BASELINE_EXPENSE = 171865;
-  const HOUSEHOLD_BUDGET = 100000;
+  // 家計管理の基準値
+  const BUDGET = {
+    incomeTarget: 170000,
+    fixedBase: 129865,
+    cardLimit: 42000,
+    totalBase: 171865,
+    householdCash: 100000,
+  };
 
-  // 動作確認用の初期サンプルデータ（1件）
   const SAMPLE_RECORDS = [
     {
       month: "2026-11",
-      income: {
-        salary: 200000,
-        transport: 6000,
-        other: 0,
-      },
-      expense: {
-        household: 100000,
-        scholarship: 25000,
-        rakutenCard: 30000,
-        paypayCard: 12000,
-        spot: 0,
-      },
-      balances: {
-        smbc: 50000,
-        resona: 100000,
-        rakuten: 42000,
-      },
+      income: { salary: 200000, transport: 6000, other: 0 },
+      expense: { household: 100000, scholarship: 25000, rakutenCard: 30000, paypayCard: 12000, spot: 0 },
+      balances: { smbc: 50000, resona: 100000, rakuten: 42000, nisaPrincipal: 0, nisaBalance: 0 },
       memo: "サンプルデータ（後から実際の確定値に上書き可能）",
       updatedAt: new Date().toISOString(),
     },
@@ -48,234 +39,241 @@
   let dailyRecords = [];
   let aiReports = [];
   let aiUsageLogs = [];
+  let specialEvents = [];
   let selectedAiImages = [];
-  let monthlyChartInstance = null;
-  let assetsChartInstance = null;
+  const chartInstances = {};
 
-  // Supabase クライアント状態
   let supabaseClient = null;
   let currentUser = null;
   let isCloudMode = false;
 
-  // DOM要素キャッシュ
+  const $ = (id) => document.getElementById(id);
   const el = {
-    storageModeBadge: document.getElementById("storage-mode-badge"),
-    btnLogout: document.getElementById("btn-logout"),
-    authGate: document.getElementById("auth-gate"),
-    authForm: document.getElementById("auth-form"),
-    authEmail: document.getElementById("auth-email"),
-    authPassword: document.getElementById("auth-password"),
-    authError: document.getElementById("auth-error"),
-    appShell: document.getElementById("app-shell"),
-
+    storageModeBadge: $("storage-mode-badge"),
+    btnLogout: $("btn-logout"),
+    authGate: $("auth-gate"),
+    authForm: $("auth-form"),
+    authEmail: $("auth-email"),
+    authPassword: $("auth-password"),
+    authError: $("auth-error"),
+    appShell: $("app-shell"),
     tabBtns: document.querySelectorAll(".tab-btn"),
     tabContents: document.querySelectorAll(".tab-content"),
-    analysisYear: document.getElementById("analysis-year"),
-    chartYearLabel: document.getElementById("chart-year-label"),
 
-    // 年次KPI
-    kpiAnnualIncome: document.getElementById("kpi-annual-income"),
-    kpiIncomeAvg: document.getElementById("kpi-income-avg"),
-    kpiAnnualExpense: document.getElementById("kpi-annual-expense"),
-    kpiExpenseAvg: document.getElementById("kpi-expense-avg"),
-    kpiAnnualBalance: document.getElementById("kpi-annual-balance"),
-    kpiSavingsRate: document.getElementById("kpi-savings-rate"),
-    kpiLatestAssets: document.getElementById("kpi-latest-assets"),
-    kpiLatestMonth: document.getElementById("kpi-latest-month"),
-    yearlyTbody: document.getElementById("yearly-comparison-tbody"),
+    // 年次分析・月次診断
+    analysisYear: $("analysis-year"),
+    analysisMonth: $("analysis-month"),
+    chartYearLabel: $("chart-year-label"),
+    kpiAnnualIncome: $("kpi-annual-income"),
+    kpiIncomeAvg: $("kpi-income-avg"),
+    kpiAnnualExpense: $("kpi-annual-expense"),
+    kpiExpenseAvg: $("kpi-expense-avg"),
+    kpiAnnualBalance: $("kpi-annual-balance"),
+    kpiSavingsRate: $("kpi-savings-rate"),
+    kpiLatestAssets: $("kpi-latest-assets"),
+    kpiLatestMonth: $("kpi-latest-month"),
+    kpiLatestNisa: $("kpi-latest-nisa"),
+    budgetDiagnosisBox: $("budget-diagnosis-box"),
+    yearlyTbody: $("yearly-comparison-tbody"),
 
-    // 毎日の記録（日次）
-    dailyFilterMonth: document.getElementById("daily-filter-month"),
-    dailyKpiCash: document.getElementById("daily-kpi-cash"),
-    dailyKpiCashSub: document.getElementById("daily-kpi-cash-sub"),
-    dailyKpiCount: document.getElementById("daily-kpi-count"),
-    dailyKpiWasteCount: document.getElementById("daily-kpi-waste-count"),
-    dailyKpiCleanRate: document.getElementById("daily-kpi-clean-rate"),
-    dailyFormTitle: document.getElementById("daily-form-title"),
-    dailyForm: document.getElementById("daily-form"),
-    dailyEditId: document.getElementById("daily-edit-id"),
-    dailyDate: document.getElementById("daily-date"),
-    dailyCash: document.getElementById("daily-cash"),
-    dailyMemo: document.getElementById("daily-memo"),
-    btnDailyReset: document.getElementById("btn-daily-reset"),
-    dailyRecordCount: document.getElementById("daily-record-count"),
-    dailyListTbody: document.getElementById("daily-list-tbody"),
+    // 毎日の記録
+    dailyFilterMonth: $("daily-filter-month"),
+    dailyKpiCash: $("daily-kpi-cash"),
+    dailyKpiCashSub: $("daily-kpi-cash-sub"),
+    dailyKpiPace: $("daily-kpi-pace"),
+    dailyKpiCount: $("daily-kpi-count"),
+    dailyKpiWasteCount: $("daily-kpi-waste-count"),
+    dailyKpiCleanRate: $("daily-kpi-clean-rate"),
+    dailyFormTitle: $("daily-form-title"),
+    dailyForm: $("daily-form"),
+    dailyEditId: $("daily-edit-id"),
+    dailyDate: $("daily-date"),
+    dailyCash: $("daily-cash"),
+    dailyMemo: $("daily-memo"),
+    btnDailyReset: $("btn-daily-reset"),
+    dailyRecordCount: $("daily-record-count"),
+    dailyListTbody: $("daily-list-tbody"),
 
-    // 月次入力フォーム・一覧
-    monthlyListTbody: document.getElementById("monthly-list-tbody"),
-    recordCount: document.getElementById("record-count"),
-    form: document.getElementById("monthly-form"),
-    formTitle: document.getElementById("form-title"),
-    btnResetForm: document.getElementById("btn-reset-form"),
-    inputMonth: document.getElementById("input-month"),
-    inSalary: document.getElementById("in-salary"),
-    inTransport: document.getElementById("in-transport"),
-    inOther: document.getElementById("in-other"),
-    outHousehold: document.getElementById("out-household"),
-    outScholarship: document.getElementById("out-scholarship"),
-    outRakuten: document.getElementById("out-rakuten"),
-    outPaypay: document.getElementById("out-paypay"),
-    outSpot: document.getElementById("out-spot"),
-    balSmbc: document.getElementById("bal-smbc"),
-    balResona: document.getElementById("bal-resona"),
-    balRakuten: document.getElementById("bal-rakuten"),
-    inputMemo: document.getElementById("input-memo"),
+    // 月次入力
+    monthlyListTbody: $("monthly-list-tbody"),
+    recordCount: $("record-count"),
+    form: $("monthly-form"),
+    formTitle: $("form-title"),
+    btnResetForm: $("btn-reset-form"),
+    inputMonth: $("input-month"),
+    inSalary: $("in-salary"),
+    inTransport: $("in-transport"),
+    inOther: $("in-other"),
+    outHousehold: $("out-household"),
+    outScholarship: $("out-scholarship"),
+    outRakuten: $("out-rakuten"),
+    outPaypay: $("out-paypay"),
+    outSpot: $("out-spot"),
+    balSmbc: $("bal-smbc"),
+    balResona: $("bal-resona"),
+    balRakuten: $("bal-rakuten"),
+    balNisaPrincipal: $("bal-nisa-principal"),
+    balNisa: $("bal-nisa"),
+    inputMemo: $("input-memo"),
+    liveIncome: $("live-income"),
+    liveExpense: $("live-expense"),
+    liveBalance: $("live-balance"),
+    liveAssets: $("live-assets"),
 
-    // リアルタイム計算表示
-    liveIncome: document.getElementById("live-income"),
-    liveExpense: document.getElementById("live-expense"),
-    liveBalance: document.getElementById("live-balance"),
-    liveAssets: document.getElementById("live-assets"),
+    // AI分析・明細・ログ
+    aiTargetMonth: $("ai-target-month"),
+    aiCardType: $("ai-card-type"),
+    aiImageInput: $("ai-image-input"),
+    btnAiSelectImages: $("btn-ai-select-images"),
+    btnAiClearImages: $("btn-ai-clear-images"),
+    aiImagePreview: $("ai-image-preview"),
+    btnRunAiAnalysis: $("btn-run-ai-analysis"),
+    aiStatusMsg: $("ai-status-msg"),
+    aiReportMonthLabel: $("ai-report-month-label"),
+    btnApplyCardTotals: $("btn-apply-card-totals"),
+    aiRakutenTotal: $("ai-rakuten-total"),
+    aiPaypayTotal: $("ai-paypay-total"),
+    aiAnalysisSummary: $("ai-analysis-summary"),
+    aiNextGoal: $("ai-next-goal"),
+    btnSaveAiReport: $("btn-save-ai-report"),
+    aiRakutenItemsCount: $("ai-rakuten-items-count"),
+    aiRakutenItemsTbody: $("ai-rakuten-items-tbody"),
+    aiPaypayItemsCount: $("ai-paypay-items-count"),
+    aiPaypayItemsTbody: $("ai-paypay-items-tbody"),
+    aiLogCount: $("ai-log-count"),
+    aiLogTokens: $("ai-log-tokens"),
+    aiLogUsd: $("ai-log-usd"),
+    aiUsageLogsTbody: $("ai-usage-logs-tbody"),
 
-    // バックアップ関連
-    backupStorageDesc: document.getElementById("backup-storage-desc"),
-    btnExportJson: document.getElementById("btn-export-json"),
-    btnImportTrigger: document.getElementById("btn-import-trigger"),
-    inputImportJson: document.getElementById("input-import-json"),
-    btnRestoreSample: document.getElementById("btn-restore-sample"),
-
-    // AI分析・明細・利用ログ
-    aiTargetMonth: document.getElementById("ai-target-month"),
-    aiCardType: document.getElementById("ai-card-type"),
-    aiImageInput: document.getElementById("ai-image-input"),
-    btnAiSelectImages: document.getElementById("btn-ai-select-images"),
-    btnAiClearImages: document.getElementById("btn-ai-clear-images"),
-    aiImagePreview: document.getElementById("ai-image-preview"),
-    btnRunAiAnalysis: document.getElementById("btn-run-ai-analysis"),
-    aiStatusMsg: document.getElementById("ai-status-msg"),
-    aiReportMonthLabel: document.getElementById("ai-report-month-label"),
-    btnApplyCardTotals: document.getElementById("btn-apply-card-totals"),
-    aiRakutenTotal: document.getElementById("ai-rakuten-total"),
-    aiPaypayTotal: document.getElementById("ai-paypay-total"),
-    aiAnalysisSummary: document.getElementById("ai-analysis-summary"),
-    aiNextGoal: document.getElementById("ai-next-goal"),
-    btnSaveAiReport: document.getElementById("btn-save-ai-report"),
-    aiRakutenItemsCount: document.getElementById("ai-rakuten-items-count"),
-    aiRakutenItemsTbody: document.getElementById("ai-rakuten-items-tbody"),
-    aiPaypayItemsCount: document.getElementById("ai-paypay-items-count"),
-    aiPaypayItemsTbody: document.getElementById("ai-paypay-items-tbody"),
-    aiLogCount: document.getElementById("ai-log-count"),
-    aiLogTokens: document.getElementById("ai-log-tokens"),
-    aiLogUsd: document.getElementById("ai-log-usd"),
-    aiUsageLogsTbody: document.getElementById("ai-usage-logs-tbody"),
-
-    // トースト
-    toast: document.getElementById("toast"),
+    // 年払い予定・バックアップ
+    specialEventForm: $("special-event-form"),
+    eventMonth: $("event-month"),
+    eventTitle: $("event-title"),
+    eventAmount: $("event-amount"),
+    specialEventsCount: $("special-events-count"),
+    specialEventsTbody: $("special-events-tbody"),
+    backupStorageDesc: $("backup-storage-desc"),
+    btnExportJson: $("btn-export-json"),
+    btnImportTrigger: $("btn-import-trigger"),
+    inputImportJson: $("input-import-json"),
+    btnRestoreSample: $("btn-restore-sample"),
+    toast: $("toast"),
   };
 
-  /**
-   * 数値を通貨フォーマット（¥123,456）に整形
-   */
-  function formatYen(value, withSign = false) {
+  // ========================================================================
+  // 共通ユーティリティ
+  // ========================================================================
+  const formatYen = (value, withSign = false) => {
     const num = Number(value) || 0;
     const absStr = Math.abs(num).toLocaleString("ja-JP");
     if (num < 0) return `-¥${absStr}`;
     if (withSign && num > 0) return `+¥${absStr}`;
     return `¥${absStr}`;
-  }
+  };
 
-  /**
-   * 数値入力を安全な非負整数として取得
-   */
-  function toNonNegativeInt(val) {
+  const toNonNegativeInt = (val) => {
     const n = parseInt(val, 10);
     return Number.isFinite(n) && n >= 0 ? n : 0;
-  }
+  };
 
-  /**
-   * 数値入力を符号付き整数（キャンセル等のマイナス対応）として取得
-   */
-  function toSignedInt(val) {
+  const toSignedInt = (val) => {
     const n = parseInt(val, 10);
     return Number.isFinite(n) ? n : 0;
-  }
+  };
 
-  /**
-   * 今日の日付（YYYY-MM-DD）を取得
-   */
-  function getTodayString() {
+  const getTodayString = () => {
     const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
-  }
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
 
-  /**
-   * 簡易UUID生成（ローカルモード時のID用）
-   */
-  function generateId() {
-    if (typeof crypto !== "undefined" && crypto.randomUUID) {
-      return crypto.randomUUID();
-    }
-    return `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-  }
+  const generateId = () =>
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `local-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
-  /**
-   * 月次レコードの集計値を計算して返す
-   */
-  function calcRecordTotals(rec) {
-    const totalIncome =
-      (rec.income?.salary || 0) +
-      (rec.income?.transport || 0) +
-      (rec.income?.other || 0);
+  const appendCell = (tr, text, className = "") => {
+    const td = document.createElement("td");
+    if (className) td.className = className;
+    td.textContent = text;
+    tr.appendChild(td);
+    return td;
+  };
+
+  let toastTimer = null;
+  const showToast = (message) => {
+    el.toast.textContent = message;
+    el.toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove("show"), 3000);
+  };
+
+  const calcRecordTotals = (rec) => {
+    const totalIncome = (rec.income?.salary || 0) + (rec.income?.transport || 0) + (rec.income?.other || 0);
     const totalExpense =
       (rec.expense?.household || 0) +
       (rec.expense?.scholarship || 0) +
       (rec.expense?.rakutenCard || 0) +
       (rec.expense?.paypayCard || 0) +
       (rec.expense?.spot || 0);
-    const balance = totalIncome - totalExpense;
-    const totalAssets =
-      (rec.balances?.smbc || 0) +
-      (rec.balances?.resona || 0) +
-      (rec.balances?.rakuten || 0);
-    return { totalIncome, totalExpense, balance, totalAssets };
-  }
-
-  /**
-   * トースト通知を表示
-   */
-  let toastTimer = null;
-  function showToast(message) {
-    el.toast.textContent = message;
-    el.toast.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      el.toast.classList.remove("show");
-    }, 3000);
-  }
-
-  /**
-   * Supabase DB行 <-> アプリ内月次オブジェクトの変換
-   */
-  function dbRowToMonthly(row) {
+    const bankAssets = (rec.balances?.smbc || 0) + (rec.balances?.resona || 0) + (rec.balances?.rakuten || 0);
+    const nisaBalance = rec.balances?.nisaBalance || 0;
+    const nisaPrincipal = rec.balances?.nisaPrincipal || 0;
     return {
-      month: row.month,
-      income: {
-        salary: row.salary ?? 0,
-        transport: row.transport ?? 0,
-        other: row.other_income ?? 0,
-      },
-      expense: {
-        household: row.household ?? 0,
-        scholarship: row.scholarship ?? 0,
-        rakutenCard: row.rakuten_card ?? 0,
-        paypayCard: row.paypay_card ?? 0,
-        spot: row.spot_expense ?? 0,
-      },
-      balances: {
-        smbc: row.smbc_balance ?? 0,
-        resona: row.resona_balance ?? 0,
-        rakuten: row.rakuten_balance ?? 0,
-      },
-      memo: row.memo || "",
-      updatedAt: row.updated_at || new Date().toISOString(),
+      totalIncome,
+      totalExpense,
+      balance: totalIncome - totalExpense,
+      bankAssets,
+      nisaBalance,
+      nisaPrincipal,
+      nisaGain: nisaBalance - nisaPrincipal,
+      totalAssets: bankAssets + nisaBalance,
     };
-  }
+  };
 
-  function monthlyToDbRow(rec) {
-    return {
+  const mountChart = (key, canvasId, config) => {
+    const canvas = $(canvasId);
+    if (!canvas || typeof Chart === "undefined") return;
+    if (chartInstances[key]) chartInstances[key].destroy();
+    chartInstances[key] = new Chart(canvas.getContext("2d"), config);
+  };
+
+  const extractEdgeError = async (error, fallback = "通信エラーが発生しました") => {
+    let msg = error?.message || fallback;
+    if (error?.context && typeof error.context.json === "function") {
+      try {
+        const body = await error.context.json();
+        if (body?.error) msg = body.error;
+      } catch {}
+    }
+    return msg;
+  };
+
+  // ========================================================================
+  // データ変換・読み書き（ローカル & Supabase）
+  // ========================================================================
+  const dbRowToMonthly = (row) => ({
+    month: row.month,
+    income: { salary: row.salary ?? 0, transport: row.transport ?? 0, other: row.other_income ?? 0 },
+    expense: {
+      household: row.household ?? 0,
+      scholarship: row.scholarship ?? 0,
+      rakutenCard: row.rakuten_card ?? 0,
+      paypayCard: row.paypay_card ?? 0,
+      spot: row.spot_expense ?? 0,
+    },
+    balances: {
+      smbc: row.smbc_balance ?? 0,
+      resona: row.resona_balance ?? 0,
+      rakuten: row.rakuten_balance ?? 0,
+      nisaPrincipal: row.nisa_principal ?? 0,
+      nisaBalance: row.nisa_balance ?? 0,
+    },
+    memo: row.memo || "",
+    updatedAt: row.updated_at || new Date().toISOString(),
+  });
+
+  const monthlyToDbRow = (rec, includeNisa = true) => {
+    const row = {
       user_id: currentUser.id,
       month: rec.month,
       salary: rec.income.salary,
@@ -292,118 +290,473 @@
       memo: rec.memo,
       updated_at: rec.updatedAt || new Date().toISOString(),
     };
-  }
+    if (includeNisa) {
+      row.nisa_principal = rec.balances.nisaPrincipal || 0;
+      row.nisa_balance = rec.balances.nisaBalance || 0;
+    }
+    return row;
+  };
 
-  function dbRowToDaily(row) {
-    return {
-      id: row.id,
-      date: row.date,
-      cashAmount: row.cash_amount ?? 0,
-      isWasteful: Boolean(row.is_wasteful),
-      memo: row.memo || "",
-      updatedAt: row.updated_at || new Date().toISOString(),
-    };
-  }
+  const dbRowToDaily = (row) => ({
+    id: row.id,
+    date: row.date,
+    cashAmount: row.cash_amount ?? 0,
+    isWasteful: Boolean(row.is_wasteful),
+    memo: row.memo || "",
+    updatedAt: row.updated_at || new Date().toISOString(),
+  });
 
-  /**
-   * データの並び替え
-   */
-  function sortAllRecords() {
+  const sortAllRecords = () => {
     records.sort((a, b) => a.month.localeCompare(b.month));
     dailyRecords.sort((a, b) => b.date.localeCompare(a.date));
-  }
+    specialEvents.sort((a, b) => a.target_month.localeCompare(b.target_month));
+  };
 
-  /**
-   * localStorage からの読み込み・保存
-   */
-  function loadLocalData() {
-    const initialized = localStorage.getItem(INIT_FLAG_KEY);
-    const rawMonthly = localStorage.getItem(STORAGE_KEY);
-    const rawDaily = localStorage.getItem(DAILY_STORAGE_KEY);
-
-    if (!initialized && !rawMonthly) {
+  const loadLocalData = () => {
+    const readJson = (key, def = []) => {
+      try {
+        const v = JSON.parse(localStorage.getItem(key) || "null");
+        return Array.isArray(v) ? v : def;
+      } catch {
+        return def;
+      }
+    };
+    if (!localStorage.getItem(STORAGE_KEYS.initFlag) && !localStorage.getItem(STORAGE_KEYS.monthly)) {
       records = JSON.parse(JSON.stringify(SAMPLE_RECORDS));
-      dailyRecords = [];
       saveLocalData();
       return;
     }
-
-    try {
-      const parsedM = JSON.parse(rawMonthly || "[]");
-      records = Array.isArray(parsedM) ? parsedM : [];
-    } catch {
-      records = [];
-    }
-
-    try {
-      const parsedD = JSON.parse(rawDaily || "[]");
-      dailyRecords = Array.isArray(parsedD) ? parsedD : [];
-    } catch {
-      dailyRecords = [];
-    }
-
-    try {
-      const parsedAi = JSON.parse(localStorage.getItem(AI_REPORTS_STORAGE_KEY) || "[]");
-      aiReports = Array.isArray(parsedAi) ? parsedAi : [];
-    } catch {
-      aiReports = [];
-    }
+    records = readJson(STORAGE_KEYS.monthly);
+    dailyRecords = readJson(STORAGE_KEYS.daily);
+    aiReports = readJson(STORAGE_KEYS.aiReports);
+    specialEvents = readJson(STORAGE_KEYS.events);
     sortAllRecords();
-  }
+  };
 
-  function saveLocalData() {
+  const saveLocalData = () => {
     sortAllRecords();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-    localStorage.setItem(DAILY_STORAGE_KEY, JSON.stringify(dailyRecords));
-    localStorage.setItem(AI_REPORTS_STORAGE_KEY, JSON.stringify(aiReports));
-    localStorage.setItem(INIT_FLAG_KEY, "1");
-  }
+    localStorage.setItem(STORAGE_KEYS.monthly, JSON.stringify(records));
+    localStorage.setItem(STORAGE_KEYS.daily, JSON.stringify(dailyRecords));
+    localStorage.setItem(STORAGE_KEYS.aiReports, JSON.stringify(aiReports));
+    localStorage.setItem(STORAGE_KEYS.events, JSON.stringify(specialEvents));
+    localStorage.setItem(STORAGE_KEYS.initFlag, "1");
+  };
 
-  /**
-   * Supabase からのデータ読み込み
-   */
-  async function loadCloudData() {
-    const [mRes, dRes, aiRes, logRes] = await Promise.all([
+  const loadCloudData = async () => {
+    const [mRes, dRes, aiRes, logRes, evRes] = await Promise.all([
       supabaseClient.from("monthly_records").select("*").order("month", { ascending: true }),
       supabaseClient.from("daily_records").select("*").order("date", { ascending: false }),
       supabaseClient.from("ai_reports").select("*").order("month", { ascending: false }),
       supabaseClient.from("ai_usage_logs").select("*").order("created_at", { ascending: false }).limit(50),
+      supabaseClient.from("special_events").select("*").order("target_month", { ascending: true }),
     ]);
 
-    if (mRes.error) {
-      throw new Error(`月次データの取得に失敗: ${mRes.error.message}`);
-    }
-    if (dRes.error) {
-      throw new Error(`日次データの取得に失敗: ${dRes.error.message}`);
-    }
+    if (mRes.error) throw new Error(`月次データの取得に失敗: ${mRes.error.message}`);
+    if (dRes.error) throw new Error(`日次データの取得に失敗: ${dRes.error.message}`);
 
     records = (mRes.data || []).map(dbRowToMonthly);
     dailyRecords = (dRes.data || []).map(dbRowToDaily);
     aiReports = aiRes.error ? [] : (aiRes.data || []);
     aiUsageLogs = logRes.error ? [] : (logRes.data || []);
+    specialEvents = evRes.error ? JSON.parse(localStorage.getItem(STORAGE_KEYS.events) || "[]") : (evRes.data || []);
     sortAllRecords();
-  }
+  };
 
-  /**
-   * タブ切り替え処理
-   */
-  function switchTab(tabName) {
-    el.tabBtns.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === tabName);
-    });
-    el.tabContents.forEach((sec) => {
-      sec.classList.toggle("active", sec.id === `tab-${tabName}`);
-    });
-  }
+  const switchTab = (tabName) => {
+    el.tabBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === tabName));
+    el.tabContents.forEach((sec) => sec.classList.toggle("active", sec.id === `tab-${tabName}`));
+  };
 
-  /**
-   * フォームのリアルタイム計算を更新（月次）
-   */
-  function updateLiveSummary() {
-    const income =
-      toNonNegativeInt(el.inSalary.value) +
-      toNonNegativeInt(el.inTransport.value) +
-      toNonNegativeInt(el.inOther.value);
+  // ========================================================================
+  // ダッシュボード（年次分析・予算診断・円グラフ）
+  // ========================================================================
+  const updateSelectors = () => {
+    const years = Array.from(new Set(records.map((r) => r.month.slice(0, 4))));
+    if (years.length === 0) years.push(String(new Date().getFullYear()));
+    years.sort((a, b) => b.localeCompare(a));
+
+    const prevY = el.analysisYear.value;
+    el.analysisYear.innerHTML = "";
+    years.forEach((y) => {
+      const opt = document.createElement("option");
+      opt.value = y;
+      opt.textContent = `${y}年`;
+      el.analysisYear.appendChild(opt);
+    });
+    el.analysisYear.value = years.includes(prevY) ? prevY : years[0];
+
+    const months = Array.from(new Set(records.map((r) => r.month))).sort((a, b) => b.localeCompare(a));
+    if (months.length === 0) months.push(getTodayString().slice(0, 7));
+    const prevM = el.analysisMonth.value;
+    el.analysisMonth.innerHTML = "";
+    months.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      el.analysisMonth.appendChild(opt);
+    });
+    el.analysisMonth.value = months.includes(prevM) ? prevM : months[0];
+  };
+
+  const renderBudgetAndDonuts = () => {
+    const targetMonth = el.analysisMonth.value;
+    const rec = records.find((r) => r.month === targetMonth);
+    el.budgetDiagnosisBox.innerHTML = "";
+
+    if (!rec) {
+      el.budgetDiagnosisBox.innerHTML = `<p class="help-text">${targetMonth} の月次確定データがありません。</p>`;
+    } else {
+      const t = calcRecordTotals(rec);
+      const fixedActual = (rec.expense?.household || 0) + (rec.expense?.scholarship || 0);
+      const cardActual = (rec.expense?.rakutenCard || 0) + (rec.expense?.paypayCard || 0);
+      const items = [
+        { label: "確定収入 vs 想定手取り", actual: t.totalIncome, target: BUDGET.incomeTarget, reverse: true },
+        { label: "基本生活・固定費 vs 基準", actual: fixedActual, target: BUDGET.fixedBase, reverse: false },
+        { label: "カード利用計 vs 通常枠", actual: cardActual, target: BUDGET.cardLimit, reverse: false },
+        { label: "総支出 vs 基準合計", actual: t.totalExpense, target: BUDGET.totalBase, reverse: false },
+      ];
+
+      items.forEach(({ label, actual, target, reverse }) => {
+        const diff = actual - target;
+        const isGood = reverse ? diff >= 0 : diff <= 0;
+        const pct = Math.min(100, Math.round((actual / Math.max(1, target)) * 100));
+        const diffLabel = reverse
+          ? diff >= 0 ? `目標比 +${formatYen(diff)}` : `目標比 ${formatYen(diff)}`
+          : diff <= 0 ? `予算内（余裕 ${formatYen(Math.abs(diff))}）` : `予算超過（+${formatYen(diff)}）`;
+
+        const div = document.createElement("div");
+        div.className = "diag-item";
+        div.innerHTML = `
+          <div class="diag-head">
+            <span>${label}</span>
+            <span class="${isGood ? "income" : "expense"}">${formatYen(actual)}</span>
+          </div>
+          <div class="diag-bar-bg">
+            <div class="diag-bar-fill ${isGood ? "ok" : "over"}" style="width:${pct}%"></div>
+          </div>
+          <div class="diag-sub">基準 ${formatYen(target)} ／ ${diffLabel}</div>
+        `;
+        el.budgetDiagnosisBox.appendChild(div);
+      });
+    }
+
+    // 支出内訳ドーナツ
+    const expData = rec
+      ? [
+          rec.expense?.household || 0,
+          rec.expense?.scholarship || 0,
+          rec.expense?.rakutenCard || 0,
+          rec.expense?.paypayCard || 0,
+          rec.expense?.spot || 0,
+        ]
+      : [0, 0, 0, 0, 0];
+
+    mountChart("expensePie", "expensePieChart", {
+      type: "doughnut",
+      data: {
+        labels: ["家計", "奨学金", "楽天カード", "PayPayカード", "スポット等"],
+        datasets: [{
+          data: expData,
+          backgroundColor: ["#3b82f6", "#8b5cf6", "#ef4444", "#f59e0b", "#64748b"],
+        }],
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } },
+    });
+
+    // カード明細カテゴリ別ドーナツ
+    const rep = aiReports.find((r) => r.month === targetMonth);
+    const catMap = {};
+    (rep?.card_items || []).forEach((it) => {
+      const amt = toSignedInt(it.amount);
+      if (amt <= 0) return;
+      const cat = it.category || "その他";
+      catMap[cat] = (catMap[cat] || 0) + amt;
+    });
+    const catLabels = Object.keys(catMap);
+    mountChart("cardCatPie", "cardCategoryPieChart", {
+      type: "doughnut",
+      data: {
+        labels: catLabels.length ? catLabels : ["明細なし"],
+        datasets: [{
+          data: catLabels.length ? catLabels.map((k) => catMap[k]) : [1],
+          backgroundColor: catLabels.length
+            ? ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#8b5cf6", "#64748b", "#14b8a6"]
+            : ["#e2e8f0"],
+        }],
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } },
+    });
+  };
+
+  const renderDashboard = () => {
+    updateSelectors();
+    const selectedYear = el.analysisYear.value;
+    el.chartYearLabel.textContent = selectedYear;
+
+    const yearRecords = records.filter((r) => r.month.startsWith(`${selectedYear}-`));
+    let sumIn = 0;
+    let sumOut = 0;
+    yearRecords.forEach((r) => {
+      const t = calcRecordTotals(r);
+      sumIn += t.totalIncome;
+      sumOut += t.totalExpense;
+    });
+    const sumBal = sumIn - sumOut;
+    const count = yearRecords.length;
+    const rate = sumIn > 0 ? ((sumBal / sumIn) * 100).toFixed(1) : "0.0";
+
+    el.kpiAnnualIncome.textContent = formatYen(sumIn);
+    el.kpiIncomeAvg.textContent = `月平均 ${formatYen(count ? Math.round(sumIn / count) : 0)}（${count}ヶ月分）`;
+    el.kpiAnnualExpense.textContent = formatYen(sumOut);
+    el.kpiExpenseAvg.textContent = `月平均 ${formatYen(count ? Math.round(sumOut / count) : 0)}（基準 ${formatYen(BUDGET.totalBase)}）`;
+    el.kpiAnnualBalance.textContent = formatYen(sumBal, true);
+    el.kpiAnnualBalance.className = `kpi-value ${sumBal >= 0 ? "surplus" : "deficit"}`;
+    el.kpiSavingsRate.textContent = `貯蓄率 ${rate}%`;
+
+    if (records.length > 0) {
+      const latest = records[records.length - 1];
+      const lt = calcRecordTotals(latest);
+      el.kpiLatestAssets.textContent = formatYen(lt.totalAssets);
+      el.kpiLatestMonth.textContent = `対象月: ${latest.month}（銀行計 ${formatYen(lt.bankAssets)}）`;
+      el.kpiLatestNisa.textContent = `NISA評価額: ${formatYen(lt.nisaBalance)}（損益 ${formatYen(lt.nisaGain, true)}）`;
+    } else {
+      el.kpiLatestAssets.textContent = "¥0";
+      el.kpiLatestMonth.textContent = "対象月: データなし";
+      el.kpiLatestNisa.textContent = "NISA評価額: ¥0（損益 ±¥0）";
+    }
+
+    // 年次比較表
+    el.yearlyTbody.innerHTML = "";
+    if (records.length === 0) {
+      el.yearlyTbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#64748b;">データがありません</td></tr>`;
+    } else {
+      const byYear = {};
+      records.forEach((r) => {
+        const y = r.month.slice(0, 4);
+        (byYear[y] = byYear[y] || []).push(r);
+      });
+      Object.keys(byYear)
+        .sort((a, b) => b.localeCompare(a))
+        .forEach((y) => {
+          const list = byYear[y];
+          const yIn = list.reduce((s, r) => s + calcRecordTotals(r).totalIncome, 0);
+          const yOut = list.reduce((s, r) => s + calcRecordTotals(r).totalExpense, 0);
+          const net = yIn - yOut;
+          const yRate = yIn > 0 ? ((net / yIn) * 100).toFixed(1) : "0.0";
+          const lastAssets = calcRecordTotals(list[list.length - 1]).totalAssets;
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td><strong>${y}年</strong></td>
+            <td>${list.length}ヶ月</td>
+            <td class="num income">${formatYen(yIn)}</td>
+            <td class="num expense">${formatYen(yOut)}</td>
+            <td class="num ${net >= 0 ? "surplus" : "deficit"}"><strong>${formatYen(net, true)}</strong></td>
+            <td class="num">${yRate}%</td>
+            <td class="num total-asset"><strong>${formatYen(lastAssets)}</strong></td>
+          `;
+          el.yearlyTbody.appendChild(tr);
+        });
+    }
+
+    // 棒・折れ線グラフ
+    const monthlyFallback = $("monthlyChartFallback");
+    const assetsFallback = $("assetsChartFallback");
+    if (typeof Chart === "undefined") {
+      monthlyFallback.hidden = false;
+      assetsFallback.hidden = false;
+      return;
+    }
+    monthlyFallback.hidden = true;
+    assetsFallback.hidden = true;
+
+    const inc = new Array(12).fill(0);
+    const exp = new Array(12).fill(0);
+    const bal = new Array(12).fill(0);
+    yearRecords.forEach((r) => {
+      const idx = parseInt(r.month.slice(5, 7), 10) - 1;
+      if (idx >= 0 && idx < 12) {
+        const t = calcRecordTotals(r);
+        inc[idx] = t.totalIncome;
+        exp[idx] = t.totalExpense;
+        bal[idx] = t.balance;
+      }
+    });
+
+    const yenTick = { callback: (v) => `¥${Number(v).toLocaleString("ja-JP")}` };
+    mountChart("monthly", "monthlyChart", {
+      data: {
+        labels: Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
+        datasets: [
+          { type: "bar", label: "確定収入", data: inc, backgroundColor: "rgba(5, 150, 105, 0.72)", borderRadius: 4 },
+          { type: "bar", label: "確定支出", data: exp, backgroundColor: "rgba(220, 38, 38, 0.72)", borderRadius: 4 },
+          { type: "line", label: "確定黒字（赤字）", data: bal, borderColor: "#2563eb", backgroundColor: "#2563eb", borderWidth: 2, tension: 0.2 },
+        ],
+      },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, scales: { y: { ticks: yenTick } } },
+    });
+
+    mountChart("assets", "assetsChart", {
+      data: {
+        labels: records.map((r) => r.month),
+        datasets: [
+          { type: "bar", label: "三井住友銀行", data: records.map((r) => r.balances?.smbc || 0), backgroundColor: "rgba(16, 185, 129, 0.75)", stack: "accounts" },
+          { type: "bar", label: "りそな銀行", data: records.map((r) => r.balances?.resona || 0), backgroundColor: "rgba(59, 130, 246, 0.75)", stack: "accounts" },
+          { type: "bar", label: "楽天銀行", data: records.map((r) => r.balances?.rakuten || 0), backgroundColor: "rgba(245, 158, 11, 0.75)", stack: "accounts" },
+          { type: "bar", label: "NISA評価額", data: records.map((r) => r.balances?.nisaBalance || 0), backgroundColor: "rgba(236, 72, 153, 0.75)", stack: "accounts" },
+          { type: "line", label: "総資産合計", data: records.map((r) => calcRecordTotals(r).totalAssets), borderColor: "#7c3aed", backgroundColor: "#7c3aed", borderWidth: 2.5, tension: 0.2 },
+        ],
+      },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, scales: { x: { stacked: true }, y: { stacked: true, ticks: yenTick } } },
+    });
+
+    renderBudgetAndDonuts();
+  };
+
+  // ========================================================================
+  // 毎日の記録（日次）
+  // ========================================================================
+  const renderDailySection = () => {
+    const filterMonth = el.dailyFilterMonth.value || getTodayString().slice(0, 7);
+    const filtered = dailyRecords.filter((r) => r.date.startsWith(filterMonth));
+    const sumCash = filtered.reduce((s, r) => s + (r.cashAmount || 0), 0);
+    const wasteCount = filtered.filter((r) => r.isWasteful).length;
+    const cleanRate = filtered.length ? (((filtered.length - wasteCount) / filtered.length) * 100).toFixed(1) : "100.0";
+    const diffBudget = BUDGET.householdCash - sumCash;
+
+    el.dailyKpiCash.textContent = formatYen(sumCash);
+    el.dailyKpiCashSub.textContent =
+      diffBudget >= 0 ? `家計10万の残り目安: ${formatYen(diffBudget)}` : `家計10万を超過: ${formatYen(Math.abs(diffBudget))}`;
+
+    // プラン④: 残り日数あたりの予算ペース表示
+    const [yy, mm] = filterMonth.split("-").map(Number);
+    const daysInMonth = new Date(yy, mm, 0).getDate();
+    const today = new Date();
+    const isCurrentMonth = filterMonth === getTodayString().slice(0, 7);
+    const remainingDays = isCurrentMonth ? Math.max(1, daysInMonth - today.getDate() + 1) : daysInMonth;
+    const dailyPace = diffBudget > 0 ? Math.floor(diffBudget / remainingDays) : 0;
+    el.dailyKpiPace.textContent = isCurrentMonth
+      ? `今月あと${remainingDays}日 ／ 1日あたり残り目安 ${formatYen(dailyPace)}`
+      : `月間平均目安: 1日 ${formatYen(Math.floor(BUDGET.householdCash / daysInMonth))}`;
+
+    el.dailyKpiCount.textContent = `${filtered.length}件`;
+    el.dailyKpiWasteCount.textContent = `無駄遣いあり: ${wasteCount}回`;
+    el.dailyKpiCleanRate.textContent = `${cleanRate}%`;
+    el.dailyRecordCount.textContent = `${filtered.length}件`;
+    el.dailyListTbody.innerHTML = "";
+
+    if (filtered.length === 0) {
+      el.dailyListTbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;">${filterMonth} の記録はまだありません</td></tr>`;
+      return;
+    }
+
+    filtered.forEach((rec) => {
+      const tr = document.createElement("tr");
+      appendCell(tr, rec.date).innerHTML = `<strong>${rec.date}</strong>`;
+      appendCell(tr, formatYen(rec.cashAmount), "num expense");
+
+      const wasteTd = document.createElement("td");
+      wasteTd.innerHTML = `<span class="badge-waste ${rec.isWasteful ? "ng" : "ok"}">${rec.isWasteful ? "あり" : "なし"}</span>`;
+      tr.appendChild(wasteTd);
+
+      appendCell(tr, rec.memo || "-", "memo-cell");
+
+      const actTd = document.createElement("td");
+      const wrap = document.createElement("div");
+      wrap.className = "action-btns";
+      const editBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-outline", textContent: "編集" });
+      editBtn.onclick = () => {
+        el.dailyEditId.value = rec.id;
+        el.dailyDate.value = rec.date;
+        el.dailyCash.value = rec.cashAmount;
+        el.dailyMemo.value = rec.memo || "";
+        const rad = document.querySelector(`input[name="daily-waste"][value="${rec.isWasteful}"]`);
+        if (rad) rad.checked = true;
+        el.dailyFormTitle.textContent = `日次記録の編集（${rec.date}）`;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      };
+      const delBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-danger-outline", textContent: "削除" });
+      delBtn.onclick = async () => {
+        if (!confirm(`${rec.date}（${formatYen(rec.cashAmount)}）の記録を削除しますか？`)) return;
+        if (isCloudMode) {
+          const { error } = await supabaseClient.from("daily_records").delete().eq("id", rec.id);
+          if (error) return alert(`削除に失敗しました: ${error.message}`);
+        }
+        dailyRecords = dailyRecords.filter((r) => r.id !== rec.id);
+        if (!isCloudMode) saveLocalData();
+        renderDailySection();
+        showToast("日次記録を削除しました");
+      };
+      wrap.append(editBtn, delBtn);
+      actTd.appendChild(wrap);
+      tr.appendChild(actTd);
+      el.dailyListTbody.appendChild(tr);
+    });
+  };
+
+  const resetDailyForm = () => {
+    el.dailyForm.reset();
+    el.dailyEditId.value = "";
+    el.dailyDate.value = getTodayString();
+    el.dailyCash.value = 0;
+    el.dailyMemo.value = "";
+    const noWaste = document.querySelector('input[name="daily-waste"][value="false"]');
+    if (noWaste) noWaste.checked = true;
+    el.dailyFormTitle.textContent = "今日の記録を追加";
+  };
+
+  const handleDailySubmit = async (e) => {
+    e.preventDefault();
+    const date = el.dailyDate.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return alert("日付を正しく入力してください。");
+
+    const editId = el.dailyEditId.value;
+    const cashAmount = toNonNegativeInt(el.dailyCash.value);
+    const isWasteful = document.querySelector('input[name="daily-waste"]:checked')?.value === "true";
+    const memo = el.dailyMemo.value.trim();
+    const updatedAt = new Date().toISOString();
+
+    if (isCloudMode) {
+      if (editId) {
+        const { data, error } = await supabaseClient
+          .from("daily_records")
+          .update({ date, cash_amount: cashAmount, is_wasteful: isWasteful, memo, updated_at: updatedAt })
+          .eq("id", editId)
+          .select()
+          .single();
+        if (error) return alert(`更新に失敗しました: ${error.message}`);
+        const idx = dailyRecords.findIndex((r) => r.id === editId);
+        if (idx >= 0) dailyRecords[idx] = dbRowToDaily(data);
+      } else {
+        const { data, error } = await supabaseClient
+          .from("daily_records")
+          .insert({ user_id: currentUser.id, date, cash_amount: cashAmount, is_wasteful: isWasteful, memo, updated_at: updatedAt })
+          .select()
+          .single();
+        if (error) return alert(`保存に失敗しました: ${error.message}`);
+        dailyRecords.unshift(dbRowToDaily(data));
+      }
+    } else {
+      if (editId) {
+        const idx = dailyRecords.findIndex((r) => r.id === editId);
+        if (idx >= 0) dailyRecords[idx] = { id: editId, date, cashAmount, isWasteful, memo, updatedAt };
+      } else {
+        dailyRecords.unshift({ id: generateId(), date, cashAmount, isWasteful, memo, updatedAt });
+      }
+      saveLocalData();
+    }
+
+    sortAllRecords();
+    el.dailyFilterMonth.value = date.slice(0, 7);
+    resetDailyForm();
+    renderDailySection();
+    showToast(`${date} の記録を保存しました`);
+  };
+
+  // ========================================================================
+  // 月次入力・一覧
+  // ========================================================================
+  const updateLiveSummary = () => {
+    const income = toNonNegativeInt(el.inSalary.value) + toNonNegativeInt(el.inTransport.value) + toNonNegativeInt(el.inOther.value);
     const expense =
       toNonNegativeInt(el.outHousehold.value) +
       toNonNegativeInt(el.outScholarship.value) +
@@ -414,60 +767,31 @@
     const assets =
       toNonNegativeInt(el.balSmbc.value) +
       toNonNegativeInt(el.balResona.value) +
-      toNonNegativeInt(el.balRakuten.value);
+      toNonNegativeInt(el.balRakuten.value) +
+      toNonNegativeInt(el.balNisa.value);
 
     el.liveIncome.textContent = formatYen(income);
     el.liveExpense.textContent = formatYen(expense);
     el.liveBalance.textContent = formatYen(balance, true);
     el.liveBalance.className = balance >= 0 ? "surplus" : "deficit";
     el.liveAssets.textContent = formatYen(assets);
-  }
+  };
 
-  /**
-   * 月次フォームのリセット
-   */
-  function resetForm() {
+  const resetForm = () => {
     el.form.reset();
-    const now = new Date();
-    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    el.inputMonth.value = ym;
-    el.outHousehold.value = 100000;
-    el.inSalary.value = 0;
-    el.inTransport.value = 0;
-    el.inOther.value = 0;
-    el.outScholarship.value = 0;
-    el.outRakuten.value = 0;
-    el.outPaypay.value = 0;
-    el.outSpot.value = 0;
-    el.balSmbc.value = 0;
-    el.balResona.value = 0;
-    el.balRakuten.value = 0;
+    el.inputMonth.value = getTodayString().slice(0, 7);
+    el.outHousehold.value = BUDGET.householdCash;
+    [el.inSalary, el.inTransport, el.inOther, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisaPrincipal, el.balNisa].forEach(
+      (i) => (i.value = 0)
+    );
     el.inputMemo.value = "";
     el.formTitle.textContent = "月次確定データ入力";
     updateLiveSummary();
-  }
+  };
 
-  /**
-   * 日次フォームのリセット
-   */
-  function resetDailyForm() {
-    el.dailyForm.reset();
-    el.dailyEditId.value = "";
-    el.dailyDate.value = getTodayString();
-    el.dailyCash.value = 0;
-    el.dailyMemo.value = "";
-    const noWasteRadio = document.querySelector('input[name="daily-waste"][value="false"]');
-    if (noWasteRadio) noWasteRadio.checked = true;
-    el.dailyFormTitle.textContent = "今日の記録を追加";
-  }
-
-  /**
-   * 月次データの編集読み込み
-   */
-  function editRecord(month) {
+  const editRecord = (month) => {
     const rec = records.find((r) => r.month === month);
     if (!rec) return;
-
     el.inputMonth.value = rec.month;
     el.inSalary.value = rec.income?.salary ?? 0;
     el.inTransport.value = rec.income?.transport ?? 0;
@@ -480,445 +804,26 @@
     el.balSmbc.value = rec.balances?.smbc ?? 0;
     el.balResona.value = rec.balances?.resona ?? 0;
     el.balRakuten.value = rec.balances?.rakuten ?? 0;
+    el.balNisaPrincipal.value = rec.balances?.nisaPrincipal ?? 0;
+    el.balNisa.value = rec.balances?.nisaBalance ?? 0;
     el.inputMemo.value = rec.memo || "";
-
     el.formTitle.textContent = `月次データの編集（${rec.month}）`;
     updateLiveSummary();
     switchTab("entry");
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }
+  };
 
-  /**
-   * 月次データの削除
-   */
-  async function deleteRecord(month) {
-    if (!confirm(`${month} のデータを削除してもよろしいですか？`)) {
-      return;
-    }
-
-    if (isCloudMode) {
-      const { error } = await supabaseClient
-        .from("monthly_records")
-        .delete()
-        .eq("month", month);
-      if (error) {
-        alert(`削除に失敗しました: ${error.message}`);
-        return;
-      }
-    }
-
-    records = records.filter((r) => r.month !== month);
-    if (!isCloudMode) saveLocalData();
-    renderAll();
-    showToast(`${month} のデータを削除しました`);
-  }
-
-  /**
-   * 日次データの編集読み込み
-   */
-  function editDailyRecord(id) {
-    const rec = dailyRecords.find((r) => r.id === id);
-    if (!rec) return;
-
-    el.dailyEditId.value = rec.id;
-    el.dailyDate.value = rec.date;
-    el.dailyCash.value = rec.cashAmount;
-    el.dailyMemo.value = rec.memo || "";
-    const radio = document.querySelector(
-      `input[name="daily-waste"][value="${rec.isWasteful ? "true" : "false"}"]`
-    );
-    if (radio) radio.checked = true;
-
-    el.dailyFormTitle.textContent = `日次記録の編集（${rec.date}）`;
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  /**
-   * 日次データの削除
-   */
-  async function deleteDailyRecord(id) {
-    const rec = dailyRecords.find((r) => r.id === id);
-    if (!rec) return;
-    if (!confirm(`${rec.date}（${formatYen(rec.cashAmount)}）の記録を削除しますか？`)) {
-      return;
-    }
-
-    if (isCloudMode) {
-      const { error } = await supabaseClient.from("daily_records").delete().eq("id", id);
-      if (error) {
-        alert(`削除に失敗しました: ${error.message}`);
-        return;
-      }
-    }
-
-    dailyRecords = dailyRecords.filter((r) => r.id !== id);
-    if (!isCloudMode) saveLocalData();
-    renderDailySection();
-    showToast("日次記録を削除しました");
-  }
-
-  /**
-   * 年選択プルダウンを更新
-   */
-  function updateYearSelector() {
-    const yearsSet = new Set(records.map((r) => r.month.slice(0, 4)));
-    if (yearsSet.size === 0) {
-      yearsSet.add(String(new Date().getFullYear()));
-    }
-    const years = Array.from(yearsSet).sort((a, b) => b.localeCompare(a));
-    const prevValue = el.analysisYear.value;
-
-    el.analysisYear.innerHTML = "";
-    years.forEach((y) => {
-      const opt = document.createElement("option");
-      opt.value = y;
-      opt.textContent = `${y}年`;
-      el.analysisYear.appendChild(opt);
-    });
-
-    if (years.includes(prevValue)) {
-      el.analysisYear.value = prevValue;
-    } else {
-      el.analysisYear.value = years[0];
-    }
-  }
-
-  /**
-   * ダッシュボード（KPI・年次比較表・グラフ）を描画
-   */
-  function renderDashboard() {
-    updateYearSelector();
-    const selectedYear = el.analysisYear.value;
-    el.chartYearLabel.textContent = selectedYear;
-
-    const yearRecords = records.filter((r) => r.month.startsWith(`${selectedYear}-`));
-    let sumIncome = 0;
-    let sumExpense = 0;
-    yearRecords.forEach((r) => {
-      const t = calcRecordTotals(r);
-      sumIncome += t.totalIncome;
-      sumExpense += t.totalExpense;
-    });
-    const sumBalance = sumIncome - sumExpense;
-    const count = yearRecords.length;
-    const avgIncome = count > 0 ? Math.round(sumIncome / count) : 0;
-    const avgExpense = count > 0 ? Math.round(sumExpense / count) : 0;
-    const savingsRate = sumIncome > 0 ? ((sumBalance / sumIncome) * 100).toFixed(1) : "0.0";
-
-    el.kpiAnnualIncome.textContent = formatYen(sumIncome);
-    el.kpiIncomeAvg.textContent = `月平均 ${formatYen(avgIncome)}（${count}ヶ月分）`;
-    el.kpiAnnualExpense.textContent = formatYen(sumExpense);
-    el.kpiExpenseAvg.textContent = `月平均 ${formatYen(avgExpense)}（基準 ${formatYen(BASELINE_EXPENSE)}）`;
-
-    el.kpiAnnualBalance.textContent = formatYen(sumBalance, true);
-    el.kpiAnnualBalance.className = `kpi-value ${sumBalance >= 0 ? "surplus" : "deficit"}`;
-    el.kpiSavingsRate.textContent = `貯蓄率 ${savingsRate}%`;
-
-    if (records.length > 0) {
-      const latest = records[records.length - 1];
-      const latestTotals = calcRecordTotals(latest);
-      el.kpiLatestAssets.textContent = formatYen(latestTotals.totalAssets);
-      el.kpiLatestMonth.textContent = `対象月: ${latest.month}（三井住友 ${formatYen(latest.balances.smbc)} / りそな ${formatYen(latest.balances.resona)} / 楽天 ${formatYen(latest.balances.rakuten)}）`;
-    } else {
-      el.kpiLatestAssets.textContent = "¥0";
-      el.kpiLatestMonth.textContent = "対象月: データなし";
-    }
-
-    renderYearlyComparisonTable();
-    renderCharts(selectedYear);
-  }
-
-  /**
-   * 全期間 年次比較表を描画
-   */
-  function renderYearlyComparisonTable() {
-    el.yearlyTbody.innerHTML = "";
-    if (records.length === 0) {
-      el.yearlyTbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#64748b;">データがありません</td></tr>`;
-      return;
-    }
-
-    const byYear = {};
-    records.forEach((rec) => {
-      const y = rec.month.slice(0, 4);
-      if (!byYear[y]) byYear[y] = [];
-      byYear[y].push(rec);
-    });
-
-    const years = Object.keys(byYear).sort((a, b) => b.localeCompare(a));
-    years.forEach((y) => {
-      const list = byYear[y];
-      let totalIn = 0;
-      let totalOut = 0;
-      list.forEach((r) => {
-        const t = calcRecordTotals(r);
-        totalIn += t.totalIncome;
-        totalOut += t.totalExpense;
-      });
-      const net = totalIn - totalOut;
-      const rate = totalIn > 0 ? ((net / totalIn) * 100).toFixed(1) : "0.0";
-      const lastRec = list[list.length - 1];
-      const lastAssets = calcRecordTotals(lastRec).totalAssets;
-
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td><strong>${y}年</strong></td>
-        <td>${list.length}ヶ月</td>
-        <td class="num income">${formatYen(totalIn)}</td>
-        <td class="num expense">${formatYen(totalOut)}</td>
-        <td class="num ${net >= 0 ? "surplus" : "deficit"}"><strong>${formatYen(net, true)}</strong></td>
-        <td class="num">${rate}%</td>
-        <td class="num total-asset"><strong>${formatYen(lastAssets)}</strong></td>
-      `;
-      el.yearlyTbody.appendChild(tr);
-    });
-  }
-
-  /**
-   * Chart.js グラフを描画
-   */
-  function renderCharts(selectedYear) {
-    const monthlyFallback = document.getElementById("monthlyChartFallback");
-    const assetsFallback = document.getElementById("assetsChartFallback");
-
-    if (typeof Chart === "undefined") {
-      monthlyFallback.hidden = false;
-      assetsFallback.hidden = false;
-      return;
-    }
-    monthlyFallback.hidden = true;
-    assetsFallback.hidden = true;
-
-    const monthLabels = Array.from({ length: 12 }, (_, i) => `${i + 1}月`);
-    const incomeSeries = new Array(12).fill(0);
-    const expenseSeries = new Array(12).fill(0);
-    const balanceSeries = new Array(12).fill(0);
-
-    records
-      .filter((r) => r.month.startsWith(`${selectedYear}-`))
-      .forEach((r) => {
-        const mIdx = parseInt(r.month.slice(5, 7), 10) - 1;
-        if (mIdx >= 0 && mIdx < 12) {
-          const t = calcRecordTotals(r);
-          incomeSeries[mIdx] = t.totalIncome;
-          expenseSeries[mIdx] = t.totalExpense;
-          balanceSeries[mIdx] = t.balance;
-        }
-      });
-
-    const ctxMonthly = document.getElementById("monthlyChart").getContext("2d");
-    if (monthlyChartInstance) monthlyChartInstance.destroy();
-    monthlyChartInstance = new Chart(ctxMonthly, {
-      data: {
-        labels: monthLabels,
-        datasets: [
-          {
-            type: "bar",
-            label: "確定収入",
-            data: incomeSeries,
-            backgroundColor: "rgba(5, 150, 105, 0.72)",
-            borderRadius: 4,
-          },
-          {
-            type: "bar",
-            label: "確定支出",
-            data: expenseSeries,
-            backgroundColor: "rgba(220, 38, 38, 0.72)",
-            borderRadius: 4,
-          },
-          {
-            type: "line",
-            label: "確定黒字（赤字）",
-            data: balanceSeries,
-            borderColor: "#2563eb",
-            backgroundColor: "#2563eb",
-            borderWidth: 2,
-            tension: 0.2,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: "index", intersect: false },
-        scales: {
-          y: {
-            ticks: {
-              callback: (v) => `¥${Number(v).toLocaleString("ja-JP")}`,
-            },
-          },
-        },
-      },
-    });
-
-    const assetLabels = records.map((r) => r.month);
-    const smbcSeries = records.map((r) => r.balances?.smbc || 0);
-    const resonaSeries = records.map((r) => r.balances?.resona || 0);
-    const rakutenSeries = records.map((r) => r.balances?.rakuten || 0);
-    const totalAssetSeries = records.map((r) => calcRecordTotals(r).totalAssets);
-
-    const ctxAssets = document.getElementById("assetsChart").getContext("2d");
-    if (assetsChartInstance) assetsChartInstance.destroy();
-    assetsChartInstance = new Chart(ctxAssets, {
-      data: {
-        labels: assetLabels,
-        datasets: [
-          {
-            type: "bar",
-            label: "三井住友銀行",
-            data: smbcSeries,
-            backgroundColor: "rgba(16, 185, 129, 0.75)",
-            stack: "accounts",
-          },
-          {
-            type: "bar",
-            label: "りそな銀行",
-            data: resonaSeries,
-            backgroundColor: "rgba(59, 130, 246, 0.75)",
-            stack: "accounts",
-          },
-          {
-            type: "bar",
-            label: "楽天銀行",
-            data: rakutenSeries,
-            backgroundColor: "rgba(245, 158, 11, 0.75)",
-            stack: "accounts",
-          },
-          {
-            type: "line",
-            label: "総資産合計",
-            data: totalAssetSeries,
-            borderColor: "#7c3aed",
-            backgroundColor: "#7c3aed",
-            borderWidth: 2.5,
-            tension: 0.2,
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: "index", intersect: false },
-        scales: {
-          x: { stacked: true },
-          y: {
-            stacked: true,
-            ticks: {
-              callback: (v) => `¥${Number(v).toLocaleString("ja-JP")}`,
-            },
-          },
-        },
-      },
-    });
-  }
-
-  /**
-   * 毎日の記録セクションを描画
-   */
-  function renderDailySection() {
-    const filterMonth = el.dailyFilterMonth.value || getTodayString().slice(0, 7);
-    const filtered = dailyRecords.filter((r) => r.date.startsWith(filterMonth));
-
-    let sumCash = 0;
-    let wasteCount = 0;
-    filtered.forEach((r) => {
-      sumCash += r.cashAmount || 0;
-      if (r.isWasteful) wasteCount += 1;
-    });
-
-    const totalCount = filtered.length;
-    const cleanCount = totalCount - wasteCount;
-    const cleanRate = totalCount > 0 ? ((cleanCount / totalCount) * 100).toFixed(1) : "100.0";
-    const diffBudget = HOUSEHOLD_BUDGET - sumCash;
-
-    el.dailyKpiCash.textContent = formatYen(sumCash);
-    el.dailyKpiCashSub.textContent =
-      diffBudget >= 0
-        ? `家計10万の残り目安: ${formatYen(diffBudget)}`
-        : `家計10万を超過: ${formatYen(Math.abs(diffBudget))}`;
-
-    el.dailyKpiCount.textContent = `${totalCount}件`;
-    el.dailyKpiWasteCount.textContent = `無駄遣いあり: ${wasteCount}回`;
-    el.dailyKpiCleanRate.textContent = `${cleanRate}%`;
-
-    el.dailyRecordCount.textContent = `${filtered.length}件`;
-    el.dailyListTbody.innerHTML = "";
-
-    if (filtered.length === 0) {
-      el.dailyListTbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;">${filterMonth} の記録はまだありません</td></tr>`;
-      return;
-    }
-
-    filtered.forEach((rec) => {
-      const tr = document.createElement("tr");
-
-      const dateTd = document.createElement("td");
-      dateTd.innerHTML = `<strong>${rec.date}</strong>`;
-
-      const cashTd = document.createElement("td");
-      cashTd.className = "num expense";
-      cashTd.textContent = formatYen(rec.cashAmount);
-
-      const wasteTd = document.createElement("td");
-      const badge = document.createElement("span");
-      badge.className = `badge-waste ${rec.isWasteful ? "ng" : "ok"}`;
-      badge.textContent = rec.isWasteful ? "あり" : "なし";
-      wasteTd.appendChild(badge);
-
-      const memoTd = document.createElement("td");
-      memoTd.className = "memo-cell";
-      memoTd.textContent = rec.memo || "-";
-
-      const actionTd = document.createElement("td");
-      const btnWrap = document.createElement("div");
-      btnWrap.className = "action-btns";
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "btn btn-sm btn-outline";
-      editBtn.textContent = "編集";
-      editBtn.addEventListener("click", () => editDailyRecord(rec.id));
-
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn btn-sm btn-danger-outline";
-      delBtn.textContent = "削除";
-      delBtn.addEventListener("click", () => deleteDailyRecord(rec.id));
-
-      btnWrap.appendChild(editBtn);
-      btnWrap.appendChild(delBtn);
-      actionTd.appendChild(btnWrap);
-
-      tr.appendChild(dateTd);
-      tr.appendChild(cashTd);
-      tr.appendChild(wasteTd);
-      tr.appendChild(memoTd);
-      tr.appendChild(actionTd);
-      el.dailyListTbody.appendChild(tr);
-    });
-  }
-
-  /**
-   * 月次データ一覧テーブルを描画
-   */
-  function renderMonthlyList() {
+  const renderMonthlyList = () => {
     el.recordCount.textContent = `${records.length}件`;
     el.monthlyListTbody.innerHTML = "";
-
     if (records.length === 0) {
       el.monthlyListTbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#64748b;">登録されたデータがありません</td></tr>`;
       return;
     }
 
-    const descRecords = [...records].reverse();
-    descRecords.forEach((rec) => {
+    [...records].reverse().forEach((rec) => {
       const t = calcRecordTotals(rec);
       const tr = document.createElement("tr");
-
-      const memoTd = document.createElement("td");
-      memoTd.className = "memo-cell";
-      memoTd.textContent = rec.memo || "-";
-
       tr.innerHTML = `
         <td><strong>${rec.month}</strong></td>
         <td class="num income">${formatYen(t.totalIncome)}</td>
@@ -926,40 +831,84 @@
         <td class="num ${t.balance >= 0 ? "surplus" : "deficit"}"><strong>${formatYen(t.balance, true)}</strong></td>
         <td class="num total-asset"><strong>${formatYen(t.totalAssets)}</strong></td>
       `;
-      tr.appendChild(memoTd);
+      appendCell(tr, rec.memo || "-", "memo-cell");
 
-      const actionTd = document.createElement("td");
-      const btnWrap = document.createElement("div");
-      btnWrap.className = "action-btns";
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "btn btn-sm btn-outline";
-      editBtn.textContent = "編集";
-      editBtn.addEventListener("click", () => editRecord(rec.month));
-
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn btn-sm btn-danger-outline";
-      delBtn.textContent = "削除";
-      delBtn.addEventListener("click", () => deleteRecord(rec.month));
-
-      btnWrap.appendChild(editBtn);
-      btnWrap.appendChild(delBtn);
-      actionTd.appendChild(btnWrap);
-      tr.appendChild(actionTd);
-
+      const actTd = document.createElement("td");
+      const wrap = document.createElement("div");
+      wrap.className = "action-btns";
+      const editBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-outline", textContent: "編集" });
+      editBtn.onclick = () => editRecord(rec.month);
+      const delBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-danger-outline", textContent: "削除" });
+      delBtn.onclick = async () => {
+        if (!confirm(`${rec.month} のデータを削除してもよろしいですか？`)) return;
+        if (isCloudMode) {
+          const { error } = await supabaseClient.from("monthly_records").delete().eq("month", rec.month);
+          if (error) return alert(`削除に失敗しました: ${error.message}`);
+        }
+        records = records.filter((r) => r.month !== rec.month);
+        if (!isCloudMode) saveLocalData();
+        renderAll();
+        showToast(`${rec.month} のデータを削除しました`);
+      };
+      wrap.append(editBtn, delBtn);
+      actTd.appendChild(wrap);
+      tr.appendChild(actTd);
       el.monthlyListTbody.appendChild(tr);
     });
-  }
+  };
 
-  /**
-   * AI分析・カード明細・利用ログセクションを描画
-   */
-  function renderAiSection() {
+  const handleFormSubmit = async (e) => {
+    e.preventDefault();
+    const month = el.inputMonth.value;
+    if (!/^\d{4}-\d{2}$/.test(month)) return alert("対象年月を正しく入力してください（例: 2026-11）。");
+
+    const newRecord = {
+      month,
+      income: { salary: toNonNegativeInt(el.inSalary.value), transport: toNonNegativeInt(el.inTransport.value), other: toNonNegativeInt(el.inOther.value) },
+      expense: {
+        household: toNonNegativeInt(el.outHousehold.value),
+        scholarship: toNonNegativeInt(el.outScholarship.value),
+        rakutenCard: toNonNegativeInt(el.outRakuten.value),
+        paypayCard: toNonNegativeInt(el.outPaypay.value),
+        spot: toNonNegativeInt(el.outSpot.value),
+      },
+      balances: {
+        smbc: toNonNegativeInt(el.balSmbc.value),
+        resona: toNonNegativeInt(el.balResona.value),
+        rakuten: toNonNegativeInt(el.balRakuten.value),
+        nisaPrincipal: toNonNegativeInt(el.balNisaPrincipal.value),
+        nisaBalance: toNonNegativeInt(el.balNisa.value),
+      },
+      memo: el.inputMemo.value.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (isCloudMode) {
+      let { error } = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, true), { onConflict: "user_id,month" });
+      if (error && error.message.includes("nisa_")) {
+        // supabase_v2_setup.sql 未実行時は基本カラムのみでフォールバック保存
+        const fallback = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, false), { onConflict: "user_id,month" });
+        error = fallback.error;
+        if (!error) showToast("基本データを保存しました（NISA列は supabase_v2_setup.sql 実行後に反映されます）");
+      }
+      if (error) return alert(`保存に失敗しました: ${error.message}`);
+    }
+
+    const idx = records.findIndex((r) => r.month === month);
+    if (idx >= 0) records[idx] = newRecord;
+    else records.push(newRecord);
+    if (!isCloudMode) saveLocalData();
+    renderAll();
+    el.formTitle.textContent = `月次データの編集（${month}）`;
+    showToast(`${month} のデータを保存しました`);
+  };
+
+  // ========================================================================
+  // AI分析・カード明細・利用ログ
+  // ========================================================================
+  const renderAiSection = () => {
     const targetMonth = el.aiTargetMonth.value || getTodayString().slice(0, 7);
     el.aiReportMonthLabel.textContent = targetMonth;
-
     const report = aiReports.find((r) => r.month === targetMonth);
     const rakutenTotal = report?.rakuten_total || 0;
     const paypayTotal = report?.paypay_total || 0;
@@ -971,74 +920,57 @@
     el.aiNextGoal.value = report?.next_month_goal || "";
     el.btnApplyCardTotals.hidden = rakutenTotal === 0 && paypayTotal === 0;
 
-    const rakutenItems = items.filter((it) => (it.card || "").includes("楽天"));
-    const paypayItems = items.filter((it) => (it.card || "").toLowerCase().includes("paypay"));
-
-    const renderCardItemsTable = (tbodyEl, countEl, list, cardName) => {
+    const renderCardTable = (tbody, countEl, list, label) => {
       countEl.textContent = `${list.length}件`;
-      tbodyEl.innerHTML = "";
+      tbody.innerHTML = "";
       if (list.length === 0) {
-        tbodyEl.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#64748b;">${targetMonth} の${cardName}明細はまだありません</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#64748b;">${targetMonth} の${label}明細はまだありません</td></tr>`;
         return;
       }
-      list.forEach((item) => {
+      list.forEach((it) => {
         const tr = document.createElement("tr");
-        [item.date || "-", item.merchant || "-", item.category || "-"].forEach((txt) => {
-          const td = document.createElement("td");
-          td.textContent = txt;
-          tr.appendChild(td);
-        });
-        const amtTd = document.createElement("td");
-        const amtVal = toSignedInt(item.amount);
-        amtTd.className = `num ${amtVal < 0 ? "income" : "expense"}`;
-        amtTd.textContent = formatYen(amtVal);
-        tr.appendChild(amtTd);
-        tbodyEl.appendChild(tr);
+        appendCell(tr, it.date || "-");
+        appendCell(tr, it.merchant || "-");
+        appendCell(tr, it.category || "-");
+        const amt = toSignedInt(it.amount);
+        appendCell(tr, formatYen(amt), `num ${amt < 0 ? "income" : "expense"}`);
+        tbody.appendChild(tr);
       });
     };
 
-    renderCardItemsTable(el.aiRakutenItemsTbody, el.aiRakutenItemsCount, rakutenItems, "楽天カード");
-    renderCardItemsTable(el.aiPaypayItemsTbody, el.aiPaypayItemsCount, paypayItems, "PayPayカード");
+    renderCardTable(el.aiRakutenItemsTbody, el.aiRakutenItemsCount, items.filter((i) => (i.card || "").includes("楽天")), "楽天カード");
+    renderCardTable(el.aiPaypayItemsTbody, el.aiPaypayItemsCount, items.filter((i) => (i.card || "").toLowerCase().includes("paypay")), "PayPayカード");
 
-    // 今月のAPI利用ログ集計
     const currentYm = getTodayString().slice(0, 7);
     const monthLogs = aiUsageLogs.filter((l) => (l.created_at || "").startsWith(currentYm));
-    let sumTokens = 0;
-    let sumUsd = 0;
-    monthLogs.forEach((l) => {
-      sumTokens += Number(l.total_tokens) || 0;
-      sumUsd += Number(l.estimated_usd) || 0;
-    });
+    const sumTokens = monthLogs.reduce((s, l) => s + (Number(l.total_tokens) || 0), 0);
+    const sumUsd = monthLogs.reduce((s, l) => s + (Number(l.estimated_usd) || 0), 0);
 
     el.aiLogCount.textContent = `${monthLogs.length}回`;
     el.aiLogTokens.textContent = sumTokens.toLocaleString("ja-JP");
     el.aiLogUsd.textContent = `$${sumUsd.toFixed(4)}`;
-
     el.aiUsageLogsTbody.innerHTML = "";
+
     if (aiUsageLogs.length === 0) {
       el.aiUsageLogsTbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#64748b;">まだAI実行ログはありません</td></tr>`;
-    } else {
-      aiUsageLogs.slice(0, 20).forEach((log) => {
-        const tr = document.createElement("tr");
-        const dt = log.created_at ? new Date(log.created_at).toLocaleString("ja-JP") : "-";
-        tr.innerHTML = `
-          <td>${dt}</td>
-          <td>${log.month || "-"}</td>
-          <td>${log.model || "-"}</td>
-          <td class="num">${(log.prompt_tokens || 0).toLocaleString("ja-JP")}</td>
-          <td class="num">${(log.output_tokens || 0).toLocaleString("ja-JP")}</td>
-          <td class="num">$${Number(log.estimated_usd || 0).toFixed(5)}</td>
-        `;
-        el.aiUsageLogsTbody.appendChild(tr);
-      });
+      return;
     }
-  }
+    aiUsageLogs.slice(0, 20).forEach((log) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${log.created_at ? new Date(log.created_at).toLocaleString("ja-JP") : "-"}</td>
+        <td>${log.month || "-"}</td>
+        <td>${log.model || "-"}</td>
+        <td class="num">${(log.prompt_tokens || 0).toLocaleString("ja-JP")}</td>
+        <td class="num">${(log.output_tokens || 0).toLocaleString("ja-JP")}</td>
+        <td class="num">$${Number(log.estimated_usd || 0).toFixed(5)}</td>
+      `;
+      el.aiUsageLogsTbody.appendChild(tr);
+    });
+  };
 
-  /**
-   * 画像をリサイズ・圧縮して軽量なJPEG Base64に変換する
-   */
-  function compressImageFile(file, maxSide = 960, quality = 0.7) {
-    return new Promise((resolve, reject) => {
+  const compressImageFile = (file, maxSide = 960, quality = 0.7) =>
+    new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(new Error("画像の読み込みに失敗しました"));
       reader.onload = () => {
@@ -1058,63 +990,42 @@
           const canvas = document.createElement("canvas");
           canvas.width = width;
           canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, width, height);
-
+          canvas.getContext("2d").drawImage(img, 0, 0, width, height);
           const dataUrl = canvas.toDataURL("image/jpeg", quality);
-          const commaIdx = dataUrl.indexOf(",");
-          const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-          resolve({ mimeType: "image/jpeg", base64, dataUrl });
+          resolve({ mimeType: "image/jpeg", base64: dataUrl.split(",")[1] || "", dataUrl });
         };
         img.src = String(reader.result);
       };
       reader.readAsDataURL(file);
     });
-  }
 
-  /**
-   * 画像選択時のプレビュー＆自動圧縮・Base64変換
-   */
-  async function handleAiImageSelect(e) {
+  const handleAiImageSelect = async (e) => {
     const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
-
+    if (!files.length) return;
     selectedAiImages = [];
     el.aiImagePreview.innerHTML = "";
-
     for (const file of files) {
       try {
-        const compressed = await compressImageFile(file);
-        selectedAiImages.push(compressed);
-
-        const img = document.createElement("img");
-        img.src = compressed.dataUrl;
-        img.className = "ai-preview-thumb";
-        img.alt = file.name;
+        const comp = await compressImageFile(file);
+        selectedAiImages.push(comp);
+        const img = Object.assign(document.createElement("img"), { src: comp.dataUrl, className: "ai-preview-thumb", alt: file.name });
         el.aiImagePreview.appendChild(img);
         el.btnAiClearImages.hidden = false;
       } catch (err) {
-        alert(`${file.name} の読み込みに失敗しました: ${err.message}`);
+        alert(`${file.name} の読み込みに失敗: ${err.message}`);
       }
     }
-  }
+  };
 
-  function clearAiImages() {
+  const clearAiImages = () => {
     selectedAiImages = [];
     el.aiImageInput.value = "";
     el.aiImagePreview.innerHTML = "";
     el.btnAiClearImages.hidden = true;
-  }
+  };
 
-  /**
-   * Supabase Edge Function を呼び出してGemini分析を実行
-   */
-  async function handleRunAiAnalysis() {
-    if (!isCloudMode || !supabaseClient) {
-      alert("AI分析機能は Supabase ログイン時に利用できます。");
-      return;
-    }
-
+  const handleRunAiAnalysis = async () => {
+    if (!isCloudMode || !supabaseClient) return alert("AI分析機能は Supabase ログイン時に利用できます。");
     const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
     const monthlyRecord = records.find((r) => r.month === month) || null;
     const monthDaily = dailyRecords.filter((d) => d.date.startsWith(month));
@@ -1122,12 +1033,7 @@
       count: monthDaily.length,
       cashTotal: monthDaily.reduce((s, d) => s + (d.cashAmount || 0), 0),
       wasteCount: monthDaily.filter((d) => d.isWasteful).length,
-      items: monthDaily.slice(0, 31).map((d) => ({
-        date: d.date,
-        cash: d.cashAmount,
-        waste: d.isWasteful,
-        memo: d.memo,
-      })),
+      items: monthDaily.slice(0, 31).map((d) => ({ date: d.date, cash: d.cashAmount, waste: d.isWasteful, memo: d.memo })),
     };
 
     el.btnRunAiAnalysis.disabled = true;
@@ -1135,62 +1041,28 @@
 
     try {
       const cardHint = el.aiCardType.value || "auto";
+      const targets = selectedAiImages.length ? selectedAiImages : [null];
       let totalUsedTokens = 0;
 
-      if (selectedAiImages.length <= 1) {
+      for (let i = 0; i < targets.length; i++) {
+        if (targets.length > 1) el.aiStatusMsg.textContent = `Gemini AI が解析中である（${i + 1} / ${targets.length} 枚目）...`;
+        const img = targets[i];
         const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
           body: {
             month,
             cardHint,
-            append: false,
-            images: selectedAiImages.map((i) => ({ mimeType: i.mimeType, base64: i.base64 })),
+            append: i > 0,
+            images: img ? [{ mimeType: img.mimeType, base64: img.base64 }] : [],
             monthlyRecord,
             dailySummary,
           },
         });
-        if (error) {
-          let detailMsg = error.message || "Edge Function の呼び出しに失敗しました";
-          if (error.context && typeof error.context.json === "function") {
-            try {
-              const errBody = await error.context.json();
-              if (errBody?.error) detailMsg = errBody.error;
-            } catch {}
-          }
-          throw new Error(detailMsg);
-        }
-        if (data?.error) throw new Error(data.error);
+        if (error) throw new Error(`${targets.length > 1 ? `${i + 1}枚目でエラー: ` : ""}${await extractEdgeError(error)}`);
+        if (data?.error) throw new Error(`${targets.length > 1 ? `${i + 1}枚目でエラー: ` : ""}${data.error}`);
         totalUsedTokens += data.usage?.total_tokens || 0;
-      } else {
-        // 複数枚の場合は546メモリ上限を防ぐため1枚ずつ順番に送信して合算する
-        for (let i = 0; i < selectedAiImages.length; i++) {
-          el.aiStatusMsg.textContent = `Gemini AI が解析中である（${i + 1} / ${selectedAiImages.length} 枚目）...`;
-          const img = selectedAiImages[i];
-          const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-            body: {
-              month,
-              cardHint,
-              append: i > 0,
-              images: [{ mimeType: img.mimeType, base64: img.base64 }],
-              monthlyRecord,
-              dailySummary,
-            },
-          });
-          if (error) {
-            let detailMsg = error.message || "Edge Function の呼び出しに失敗しました";
-            if (error.context && typeof error.context.json === "function") {
-              try {
-                const errBody = await error.context.json();
-                if (errBody?.error) detailMsg = errBody.error;
-              } catch {}
-            }
-            throw new Error(`${i + 1}枚目でエラー: ${detailMsg}`);
-          }
-          if (data?.error) throw new Error(`${i + 1}枚目でエラー: ${data.error}`);
-          totalUsedTokens += data.usage?.total_tokens || 0;
-        }
       }
 
-      // 複数枚スクショ時の重複行の排除と、楽天/PayPay合計の正確な再計算
+      // 重複明細の排除と符号付き合計の再計算
       const { data: latestRep } = await supabaseClient
         .from("ai_reports")
         .select("*")
@@ -1202,21 +1074,15 @@
         const seen = new Set();
         const deduped = [];
         for (const it of latestRep.card_items) {
-          const cardName = it.card || "";
           const amt = toSignedInt(it.amount);
-          const key = `${cardName}|${it.date || ""}|${it.merchant || ""}|${amt}`;
+          const key = `${it.card || ""}|${it.date || ""}|${it.merchant || ""}|${amt}`;
           if (!seen.has(key)) {
             seen.add(key);
             deduped.push({ ...it, amount: amt });
           }
         }
-        const rakutenSum = deduped
-          .filter((it) => (it.card || "").includes("楽天"))
-          .reduce((s, it) => s + toSignedInt(it.amount), 0);
-        const paypaySum = deduped
-          .filter((it) => (it.card || "").toLowerCase().includes("paypay"))
-          .reduce((s, it) => s + toSignedInt(it.amount), 0);
-
+        const rakutenSum = deduped.filter((it) => (it.card || "").includes("楽天")).reduce((s, it) => s + toSignedInt(it.amount), 0);
+        const paypaySum = deduped.filter((it) => (it.card || "").toLowerCase().includes("paypay")).reduce((s, it) => s + toSignedInt(it.amount), 0);
         await supabaseClient
           .from("ai_reports")
           .update({
@@ -1229,7 +1095,7 @@
       }
 
       await loadCloudData();
-      renderAiSection();
+      renderAll();
       clearAiImages();
       el.aiStatusMsg.textContent = `解析完了！（合計 ${totalUsedTokens.toLocaleString("ja-JP")} トークン使用）`;
       showToast(`${month} のAI分析を保存しました`);
@@ -1239,291 +1105,108 @@
     } finally {
       el.btnRunAiAnalysis.disabled = false;
     }
-  }
+  };
 
-  /**
-   * AI分析・来月の目標を手動保存
-   */
-  async function handleSaveAiReport() {
-    const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
-    const existing = aiReports.find((r) => r.month === month);
-    const reportObj = {
-      month,
-      rakuten_total: existing?.rakuten_total || 0,
-      paypay_total: existing?.paypay_total || 0,
-      card_items: existing?.card_items || [],
-      analysis_summary: el.aiAnalysisSummary.value.trim(),
-      next_month_goal: el.aiNextGoal.value.trim(),
-      updated_at: new Date().toISOString(),
-    };
+  // ========================================================================
+  // 年払い・特別支出予定メモ（プラン⑤）
+  // ========================================================================
+  const renderSpecialEvents = () => {
+    el.specialEventsCount.textContent = `${specialEvents.length}件`;
+    el.specialEventsTbody.innerHTML = "";
+    if (specialEvents.length === 0) {
+      el.specialEventsTbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#64748b;">予定はまだありません</td></tr>`;
+      return;
+    }
+    specialEvents.forEach((ev) => {
+      const tr = document.createElement("tr");
+      appendCell(tr, ev.target_month).innerHTML = `<strong>${ev.target_month}</strong>`;
+      appendCell(tr, ev.title);
+      appendCell(tr, formatYen(ev.estimated_amount), "num expense");
+      const actTd = document.createElement("td");
+      const delBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-danger-outline", textContent: "削除" });
+      delBtn.onclick = async () => {
+        if (isCloudMode && !String(ev.id).startsWith("local-")) {
+          await supabaseClient.from("special_events").delete().eq("id", ev.id);
+        }
+        specialEvents = specialEvents.filter((x) => x.id !== ev.id);
+        saveLocalData();
+        renderSpecialEvents();
+        showToast("予定を削除しました");
+      };
+      actTd.appendChild(delBtn);
+      tr.appendChild(actTd);
+      el.specialEventsTbody.appendChild(tr);
+    });
+  };
 
+  const handleSpecialEventSubmit = async (e) => {
+    e.preventDefault();
+    const target_month = el.eventMonth.value;
+    const title = el.eventTitle.value.trim();
+    const estimated_amount = toNonNegativeInt(el.eventAmount.value);
+    if (!target_month || !title) return;
+
+    let item = { id: generateId(), target_month, title, estimated_amount };
     if (isCloudMode) {
-      const { error } = await supabaseClient
-        .from("ai_reports")
-        .upsert({ user_id: currentUser.id, ...reportObj }, { onConflict: "user_id,month" });
-      if (error) {
-        alert(`保存に失敗しました: ${error.message}`);
-        return;
-      }
-      await loadCloudData();
-    } else {
-      const idx = aiReports.findIndex((r) => r.month === month);
-      if (idx >= 0) aiReports[idx] = reportObj;
-      else aiReports.push(reportObj);
-      saveLocalData();
+      const { data, error } = await supabaseClient
+        .from("special_events")
+        .insert({ user_id: currentUser.id, target_month, title, estimated_amount })
+        .select()
+        .single();
+      if (!error && data) item = data;
     }
+    specialEvents.push(item);
+    saveLocalData();
+    el.eventTitle.value = "";
+    el.eventAmount.value = 0;
+    renderSpecialEvents();
+    showToast("年払い予定を追加しました");
+  };
 
-    renderAiSection();
-    showToast(`${month} の分析・目標を保存しました`);
-  }
-
-  /**
-   * 読み取ったカード合計を月次入力タブへ反映
-   */
-  function handleApplyCardTotals() {
-    const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
-    const report = aiReports.find((r) => r.month === month);
-    if (!report) return;
-
-    const existing = records.find((r) => r.month === month);
-    if (existing) {
-      editRecord(month);
-    } else {
-      resetForm();
-      el.inputMonth.value = month;
-    }
-    if (report.rakuten_total > 0) el.outRakuten.value = report.rakuten_total;
-    if (report.paypay_total > 0) el.outPaypay.value = report.paypay_total;
-    updateLiveSummary();
-    switchTab("entry");
-    showToast(`${month} のカード合計を月次入力へ反映しました`);
-  }
-
-  /**
-   * 画面全体を再描画
-   */
-  function renderAll() {
+  // ========================================================================
+  // バックアップ・復元・認証・初期化
+  // ========================================================================
+  const renderAll = () => {
     renderDashboard();
     renderDailySection();
     renderMonthlyList();
     renderAiSection();
-  }
+    renderSpecialEvents();
+  };
 
-  /**
-   * 月次フォーム送信（新規登録・上書き更新）
-   */
-  async function handleFormSubmit(e) {
-    e.preventDefault();
-    const month = el.inputMonth.value;
-    if (!/^\d{4}-\d{2}$/.test(month)) {
-      alert("対象年月を正しく入力してください（例: 2026-11）。");
-      return;
-    }
-
-    const newRecord = {
-      month,
-      income: {
-        salary: toNonNegativeInt(el.inSalary.value),
-        transport: toNonNegativeInt(el.inTransport.value),
-        other: toNonNegativeInt(el.inOther.value),
-      },
-      expense: {
-        household: toNonNegativeInt(el.outHousehold.value),
-        scholarship: toNonNegativeInt(el.outScholarship.value),
-        rakutenCard: toNonNegativeInt(el.outRakuten.value),
-        paypayCard: toNonNegativeInt(el.outPaypay.value),
-        spot: toNonNegativeInt(el.outSpot.value),
-      },
-      balances: {
-        smbc: toNonNegativeInt(el.balSmbc.value),
-        resona: toNonNegativeInt(el.balResona.value),
-        rakuten: toNonNegativeInt(el.balRakuten.value),
-      },
-      memo: el.inputMemo.value.trim(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    if (isCloudMode) {
-      const { error } = await supabaseClient
-        .from("monthly_records")
-        .upsert(monthlyToDbRow(newRecord), { onConflict: "user_id,month" });
-      if (error) {
-        alert(`保存に失敗しました: ${error.message}`);
-        return;
-      }
-    }
-
-    const existingIdx = records.findIndex((r) => r.month === month);
-    if (existingIdx >= 0) {
-      records[existingIdx] = newRecord;
-      showToast(`${month} のデータを更新しました`);
-    } else {
-      records.push(newRecord);
-      showToast(`${month} のデータを新規保存しました`);
-    }
-
-    if (!isCloudMode) saveLocalData();
-    renderAll();
-    el.formTitle.textContent = `月次データの編集（${month}）`;
-  }
-
-  /**
-   * 毎日の記録フォーム送信
-   */
-  async function handleDailySubmit(e) {
-    e.preventDefault();
-    const date = el.dailyDate.value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      alert("日付を正しく入力してください。");
-      return;
-    }
-
-    const editId = el.dailyEditId.value;
-    const cashAmount = toNonNegativeInt(el.dailyCash.value);
-    const wasteRadio = document.querySelector('input[name="daily-waste"]:checked');
-    const isWasteful = wasteRadio ? wasteRadio.value === "true" : false;
-    const memo = el.dailyMemo.value.trim();
-    const updatedAt = new Date().toISOString();
-
-    if (isCloudMode) {
-      if (editId) {
-        const { data, error } = await supabaseClient
-          .from("daily_records")
-          .update({ date, cash_amount: cashAmount, is_wasteful: isWasteful, memo, updated_at: updatedAt })
-          .eq("id", editId)
-          .select()
-          .single();
-        if (error) {
-          alert(`更新に失敗しました: ${error.message}`);
-          return;
-        }
-        const idx = dailyRecords.findIndex((r) => r.id === editId);
-        if (idx >= 0) dailyRecords[idx] = dbRowToDaily(data);
-        showToast(`${date} の記録を更新しました`);
-      } else {
-        const { data, error } = await supabaseClient
-          .from("daily_records")
-          .insert({
-            user_id: currentUser.id,
-            date,
-            cash_amount: cashAmount,
-            is_wasteful: isWasteful,
-            memo,
-            updated_at: updatedAt,
-          })
-          .select()
-          .single();
-        if (error) {
-          alert(`保存に失敗しました: ${error.message}`);
-          return;
-        }
-        dailyRecords.unshift(dbRowToDaily(data));
-        showToast(`${date} の記録を保存しました`);
-      }
-    } else {
-      if (editId) {
-        const idx = dailyRecords.findIndex((r) => r.id === editId);
-        if (idx >= 0) {
-          dailyRecords[idx] = { id: editId, date, cashAmount, isWasteful, memo, updatedAt };
-        }
-        showToast(`${date} の記録を更新しました`);
-      } else {
-        dailyRecords.unshift({
-          id: generateId(),
-          date,
-          cashAmount,
-          isWasteful,
-          memo,
-          updatedAt,
-        });
-        showToast(`${date} の記録を保存しました`);
-      }
-      saveLocalData();
-    }
-
-    sortAllRecords();
-    el.dailyFilterMonth.value = date.slice(0, 7);
-    resetDailyForm();
-    renderDailySection();
-  }
-
-  /**
-   * JSONエクスポート（月次＋日次）
-   */
-  function handleExportJson() {
-    const payload = {
-      app: "kakeibo-app",
-      version: 2,
-      exportedAt: new Date().toISOString(),
-      records,
-      dailyRecords,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const today = getTodayString().replace(/-/g, "");
-    a.href = url;
-    a.download = `kakeibo-backup-${today}.json`;
+  const handleExportJson = () => {
+    const payload = { app: "kakeibo-app", version: 3, exportedAt: new Date().toISOString(), records, dailyRecords, aiReports, specialEvents };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `kakeibo-backup-${getTodayString().replace(/-/g, "")}.json` });
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
+    a.remove();
     URL.revokeObjectURL(url);
     showToast("JSONバックアップをダウンロードしました");
-  }
+  };
 
-  /**
-   * JSONインポート（v1・v2両対応）
-   */
-  function handleImportJson(e) {
+  const handleImportJson = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = async () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        const importedMonthly = Array.isArray(parsed)
-          ? parsed
-          : Array.isArray(parsed.records)
-          ? parsed.records
-          : null;
-
-        if (!importedMonthly) {
+        const importedMonthly = Array.isArray(parsed) ? parsed : Array.isArray(parsed.records) ? parsed.records : null;
+        if (!importedMonthly || !importedMonthly.every((r) => r && /^\d{4}-\d{2}$/.test(r.month))) {
           throw new Error("不正なJSON形式です");
         }
-
-        const validMonthly = importedMonthly.every(
-          (r) => r && typeof r.month === "string" && /^\d{4}-\d{2}$/.test(r.month)
-        );
-        if (!validMonthly) {
-          throw new Error("年月フォーマット（YYYY-MM）が含まれていません");
-        }
-
         const importedDaily = Array.isArray(parsed.dailyRecords) ? parsed.dailyRecords : [];
-
-        if (
-          !confirm(
-            `月次 ${importedMonthly.length}件・日次 ${importedDaily.length}件のデータを復元します。現在のデータは上書きされますがよろしいですか？`
-          )
-        ) {
-          return;
-        }
+        if (!confirm(`月次 ${importedMonthly.length}件・日次 ${importedDaily.length}件を復元します（現在データは上書きされます）。よろしいですか？`)) return;
 
         if (isCloudMode) {
-          // 既存データを置き換える
           await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
           await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
-
-          if (importedMonthly.length > 0) {
-            const { error: mErr } = await supabaseClient
-              .from("monthly_records")
-              .insert(importedMonthly.map(monthlyToDbRow));
-            if (mErr) throw new Error(mErr.message);
+          if (importedMonthly.length) {
+            const { error } = await supabaseClient.from("monthly_records").insert(importedMonthly.map((r) => monthlyToDbRow(r, true)));
+            if (error) throw new Error(error.message);
           }
-
-          if (importedDaily.length > 0) {
+          if (importedDaily.length) {
             const rows = importedDaily.map((d) => ({
               user_id: currentUser.id,
               date: d.date,
@@ -1532,25 +1215,18 @@
               memo: d.memo || "",
               updated_at: d.updatedAt || new Date().toISOString(),
             }));
-            const { error: dErr } = await supabaseClient.from("daily_records").insert(rows);
-            if (dErr) throw new Error(dErr.message);
+            const { error } = await supabaseClient.from("daily_records").insert(rows);
+            if (error) throw new Error(error.message);
           }
           await loadCloudData();
         } else {
           records = importedMonthly;
-          dailyRecords = importedDaily.map((d) => ({
-            id: d.id || generateId(),
-            date: d.date,
-            cashAmount: toNonNegativeInt(d.cashAmount),
-            isWasteful: Boolean(d.isWasteful),
-            memo: d.memo || "",
-            updatedAt: d.updatedAt || new Date().toISOString(),
-          }));
+          dailyRecords = importedDaily.map((d) => ({ ...d, id: d.id || generateId() }));
+          if (Array.isArray(parsed.specialEvents)) specialEvents = parsed.specialEvents;
           saveLocalData();
         }
-
         renderAll();
-        showToast(`データを復元しました`);
+        showToast("データを復元しました");
       } catch (err) {
         alert(`復元に失敗しました: ${err.message}`);
       } finally {
@@ -1558,105 +1234,29 @@
       }
     };
     reader.readAsText(file);
-  }
+  };
 
-  /**
-   * サンプルデータへリセット
-   */
-  async function handleRestoreSample() {
-    if (
-      !confirm(
-        "現在の月次・日次データを消去し、初期サンプルデータ（2026-11）のみの状態に戻しますか？"
-      )
-    ) {
-      return;
-    }
-    const sampleCopy = JSON.parse(JSON.stringify(SAMPLE_RECORDS));
-
+  const handleRestoreSample = async () => {
+    if (!confirm("現在のデータを消去し、初期サンプルデータ（2026-11）のみに戻しますか？")) return;
+    const sample = JSON.parse(JSON.stringify(SAMPLE_RECORDS));
     if (isCloudMode) {
       await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
       await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
-      const { error } = await supabaseClient
-        .from("monthly_records")
-        .insert(sampleCopy.map(monthlyToDbRow));
-      if (error) {
-        alert(`リセットに失敗しました: ${error.message}`);
-        return;
-      }
+      const { error } = await supabaseClient.from("monthly_records").insert(sample.map((r) => monthlyToDbRow(r, false)));
+      if (error) return alert(`リセットに失敗しました: ${error.message}`);
       await loadCloudData();
     } else {
-      records = sampleCopy;
+      records = sample;
       dailyRecords = [];
       saveLocalData();
     }
-
     renderAll();
     resetForm();
     resetDailyForm();
     showToast("サンプルデータにリセットしました");
-  }
+  };
 
-  /**
-   * 認証状態のUI反映
-   */
-  function updateStorageBadge() {
-    if (isCloudMode) {
-      el.storageModeBadge.textContent = "☁️ クラウドDB同期中";
-      el.storageModeBadge.classList.add("cloud");
-      el.backupStorageDesc.textContent =
-        "現在 Supabase（クラウドDB）と自動同期中です。万が一に備えてJSONファイルでのバックアップ保存・復元も可能です。";
-    } else {
-      el.storageModeBadge.textContent = "🔒 ローカル保存のみ";
-      el.storageModeBadge.classList.remove("cloud");
-      el.backupStorageDesc.textContent =
-        "入力したデータはすべてブラウザ内（localStorage）にのみ保存され、外部サーバーへ送信されません。定期的にJSONファイルでバックアップを保存してください。";
-    }
-  }
-
-  /**
-   * ログイン処理（Supabaseモード時）
-   */
-  async function handleLogin(e) {
-    e.preventDefault();
-    el.authError.hidden = true;
-    const email = el.authEmail.value.trim();
-    const password = el.authPassword.value;
-
-    const { data, error } = await supabaseClient.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) {
-      el.authError.textContent = `ログインに失敗しました: ${error.message}`;
-      el.authError.hidden = false;
-      return;
-    }
-
-    currentUser = data.user;
-    await enterAuthenticatedApp();
-    showToast("ログインしました");
-  }
-
-  /**
-   * ログアウト処理
-   */
-  async function handleLogout() {
-    if (!supabaseClient) return;
-    await supabaseClient.auth.signOut();
-    currentUser = null;
-    records = [];
-    dailyRecords = [];
-    el.appShell.hidden = true;
-    el.btnLogout.hidden = true;
-    el.authGate.hidden = false;
-    el.authPassword.value = "";
-    showToast("ログアウトしました");
-  }
-
-  /**
-   * ログイン後のアプリ表示
-   */
-  async function enterAuthenticatedApp() {
+  const enterAuthenticatedApp = async () => {
     el.authGate.hidden = true;
     el.appShell.hidden = false;
     el.btnLogout.hidden = false;
@@ -1668,82 +1268,121 @@
     resetForm();
     resetDailyForm();
     renderAll();
-  }
+  };
 
-  /**
-   * イベントリスナー登録と初期化
-   */
-  async function init() {
+  const init = async () => {
     const cfg = window.KAKEIBO_CONFIG || {};
-    const hasSupabaseConfig =
-      Boolean(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) &&
-      typeof window.supabase !== "undefined";
+    isCloudMode = Boolean(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) && typeof window.supabase !== "undefined";
+    el.storageModeBadge.textContent = isCloudMode ? "☁️ クラウドDB同期中" : "🔒 ローカル保存のみ";
+    el.storageModeBadge.classList.toggle("cloud", isCloudMode);
+    el.backupStorageDesc.textContent = isCloudMode
+      ? "現在 Supabase（クラウドDB）と自動同期中です。JSONバックアップ保存・復元も可能です。"
+      : "入力データはブラウザ内（localStorage）にのみ保存されます。定期的なJSONバックアップをおすすめします。";
 
-    isCloudMode = hasSupabaseConfig;
-    updateStorageBadge();
-
-    // 表示月の初期値（今月）
     const currentYm = getTodayString().slice(0, 7);
     el.dailyFilterMonth.value = currentYm;
     el.aiTargetMonth.value = currentYm;
+    el.eventMonth.value = currentYm;
 
-    // タブ切り替え
-    el.tabBtns.forEach((btn) => {
-      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-    });
-
-    // 年選択・日次月選択・AI対象月変更
+    el.tabBtns.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
     el.analysisYear.addEventListener("change", renderDashboard);
+    el.analysisMonth.addEventListener("change", renderBudgetAndDonuts);
     el.dailyFilterMonth.addEventListener("change", renderDailySection);
     el.aiTargetMonth.addEventListener("change", renderAiSection);
 
-    // AI分析・画像イベント
+    [el.inSalary, el.inTransport, el.inOther, el.outHousehold, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisa].forEach(
+      (i) => i.addEventListener("input", updateLiveSummary)
+    );
+
+    el.form.addEventListener("submit", handleFormSubmit);
+    el.btnResetForm.addEventListener("click", resetForm);
+    el.dailyForm.addEventListener("submit", handleDailySubmit);
+    el.btnDailyReset.addEventListener("click", resetDailyForm);
+    el.specialEventForm.addEventListener("submit", handleSpecialEventSubmit);
+
     el.btnAiSelectImages.addEventListener("click", () => el.aiImageInput.click());
     el.aiImageInput.addEventListener("change", handleAiImageSelect);
     el.btnAiClearImages.addEventListener("click", clearAiImages);
     el.btnRunAiAnalysis.addEventListener("click", handleRunAiAnalysis);
-    el.btnSaveAiReport.addEventListener("click", handleSaveAiReport);
-    el.btnApplyCardTotals.addEventListener("click", handleApplyCardTotals);
-
-    // フォーム入力値変更時のリアルタイム自動計算
-    const liveInputs = [
-      el.inSalary,
-      el.inTransport,
-      el.inOther,
-      el.outHousehold,
-      el.outScholarship,
-      el.outRakuten,
-      el.outPaypay,
-      el.outSpot,
-      el.balSmbc,
-      el.balResona,
-      el.balRakuten,
-    ];
-    liveInputs.forEach((input) => {
-      input.addEventListener("input", updateLiveSummary);
+    el.btnSaveAiReport.addEventListener("click", async () => {
+      const month = el.aiTargetMonth.value || currentYm;
+      const existing = aiReports.find((r) => r.month === month);
+      const reportObj = {
+        month,
+        rakuten_total: existing?.rakuten_total || 0,
+        paypay_total: existing?.paypay_total || 0,
+        card_items: existing?.card_items || [],
+        analysis_summary: el.aiAnalysisSummary.value.trim(),
+        next_month_goal: el.aiNextGoal.value.trim(),
+        updated_at: new Date().toISOString(),
+      };
+      if (isCloudMode) {
+        const { error } = await supabaseClient.from("ai_reports").upsert({ user_id: currentUser.id, ...reportObj }, { onConflict: "user_id,month" });
+        if (error) return alert(`保存に失敗しました: ${error.message}`);
+        await loadCloudData();
+      } else {
+        const idx = aiReports.findIndex((r) => r.month === month);
+        if (idx >= 0) aiReports[idx] = reportObj;
+        else aiReports.push(reportObj);
+        saveLocalData();
+      }
+      renderAiSection();
+      showToast(`${month} の分析・目標を保存しました`);
     });
 
-    el.form.addEventListener("submit", handleFormSubmit);
-    el.btnResetForm.addEventListener("click", resetForm);
+    el.btnApplyCardTotals.addEventListener("click", () => {
+      const month = el.aiTargetMonth.value || currentYm;
+      const report = aiReports.find((r) => r.month === month);
+      if (!report) return;
+      if (records.some((r) => r.month === month)) editRecord(month);
+      else {
+        resetForm();
+        el.inputMonth.value = month;
+      }
+      if (report.rakuten_total > 0) el.outRakuten.value = report.rakuten_total;
+      if (report.paypay_total > 0) el.outPaypay.value = report.paypay_total;
+      updateLiveSummary();
+      switchTab("entry");
+      showToast(`${month} のカード合計を月次入力へ反映しました`);
+    });
 
-    el.dailyForm.addEventListener("submit", handleDailySubmit);
-    el.btnDailyReset.addEventListener("click", resetDailyForm);
-
-    // バックアップ・復元
     el.btnExportJson.addEventListener("click", handleExportJson);
     el.btnImportTrigger.addEventListener("click", () => el.inputImportJson.click());
     el.inputImportJson.addEventListener("change", handleImportJson);
     el.btnRestoreSample.addEventListener("click", handleRestoreSample);
 
-    // 認証イベント
-    el.authForm.addEventListener("submit", handleLogin);
-    el.btnLogout.addEventListener("click", handleLogout);
+    el.authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      el.authError.hidden = true;
+      const { data, error } = await supabaseClient.auth.signInWithPassword({ email: el.authEmail.value.trim(), password: el.authPassword.value });
+      if (error) {
+        el.authError.textContent = `ログインに失敗しました: ${error.message}`;
+        el.authError.hidden = false;
+        return;
+      }
+      currentUser = data.user;
+      await enterAuthenticatedApp();
+      showToast("ログインしました");
+    });
+
+    el.btnLogout.addEventListener("click", async () => {
+      if (!supabaseClient) return;
+      await supabaseClient.auth.signOut();
+      currentUser = null;
+      records = [];
+      dailyRecords = [];
+      aiReports = [];
+      aiUsageLogs = [];
+      specialEvents = [];
+      el.appShell.hidden = true;
+      el.btnLogout.hidden = true;
+      el.authGate.hidden = false;
+      el.authPassword.value = "";
+      showToast("ログアウトしました");
+    });
 
     if (isCloudMode) {
-      supabaseClient = window.supabase.createClient(
-        cfg.SUPABASE_URL,
-        cfg.SUPABASE_ANON_KEY
-      );
+      supabaseClient = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
       const { data } = await supabaseClient.auth.getSession();
       if (data?.session?.user) {
         currentUser = data.session.user;
@@ -1760,7 +1399,7 @@
       resetDailyForm();
       renderAll();
     }
-  }
+  };
 
   document.addEventListener("DOMContentLoaded", init);
 })();

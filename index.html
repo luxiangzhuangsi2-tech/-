@@ -7,13 +7,13 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>長期家計分析・資産推移Webアプリ</title>
-  <link rel="stylesheet" href="style.css?v=20261129-9">
+  <link rel="stylesheet" href="style.css?v=20261129-10">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- Supabase 接続設定 -->
-  <script src="config.js?v=20261129-9"></script>
+  <script src="config.js?v=20261129-10"></script>
 </head>
 <body>
   <!-- ヘッダー -->
@@ -100,9 +100,10 @@
             <div class="kpi-sub" id="kpi-savings-rate">貯蓄率 0.0%</div>
           </div>
           <div class="kpi-card highlight">
-            <div class="kpi-label">最新 総資産（3口座計）</div>
+            <div class="kpi-label">最新 総資産（銀行＋NISA）</div>
             <div class="kpi-value total-asset" id="kpi-latest-assets">¥0</div>
             <div class="kpi-sub" id="kpi-latest-month">対象月: -</div>
+            <div class="kpi-sub" id="kpi-latest-nisa">NISA評価額: ¥0（損益 ±¥0）</div>
           </div>
         </div>
 
@@ -130,6 +131,32 @@
             <p class="chart-fallback-msg" id="assetsChartFallback" hidden>
               ※ グラフライブラリ（Chart.js）を読み込めませんでした。
             </p>
+          </div>
+        </div>
+
+        <!-- 月次収支診断＆円グラフ -->
+        <div class="card">
+          <div class="card-header">
+            <h3>🍩 月次内訳＆予算診断</h3>
+            <div class="year-selector-wrap">
+              <label for="analysis-month">対象月：</label>
+              <select id="analysis-month"></select>
+            </div>
+          </div>
+          <div id="budget-diagnosis-box" class="budget-diagnosis-grid"></div>
+          <div class="charts-grid" style="margin-top: 16px; margin-bottom: 0;">
+            <div>
+              <h4 class="sub-chart-title">支出の内訳（月次確定）</h4>
+              <div class="chart-wrapper donut-wrapper">
+                <canvas id="expensePieChart"></canvas>
+              </div>
+            </div>
+            <div>
+              <h4 class="sub-chart-title">カード明細カテゴリ別（AI読取）</h4>
+              <div class="chart-wrapper donut-wrapper">
+                <canvas id="cardCategoryPieChart"></canvas>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -175,6 +202,7 @@
             <div class="kpi-label">表示月の現金利用合計</div>
             <div class="kpi-value expense" id="daily-kpi-cash">¥0</div>
             <div class="kpi-sub" id="daily-kpi-cash-sub">家計10万の目安との差額: ¥100,000</div>
+            <div class="kpi-sub" id="daily-kpi-pace">1日あたり目安: -</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">記録件数 / 無駄遣い回数</div>
@@ -335,7 +363,7 @@
               </fieldset>
 
               <fieldset class="form-section">
-                <legend>精算後口座残高（月末時点）</legend>
+                <legend>精算後口座残高・NISA（月末時点）</legend>
                 <div class="form-row">
                   <div class="form-group">
                     <label for="bal-smbc">① 三井住友銀行</label>
@@ -348,6 +376,14 @@
                   <div class="form-group">
                     <label for="bal-rakuten">③ 楽天銀行</label>
                     <input type="number" id="bal-rakuten" min="0" step="1" value="0">
+                  </div>
+                  <div class="form-group">
+                    <label for="bal-nisa-principal">④ NISA（投資元本）</label>
+                    <input type="number" id="bal-nisa-principal" min="0" step="1" value="0">
+                  </div>
+                  <div class="form-group">
+                    <label for="bal-nisa">④ NISA（時価評価額）</label>
+                    <input type="number" id="bal-nisa" min="0" step="1" value="0">
                   </div>
                 </div>
               </fieldset>
@@ -537,9 +573,49 @@
       </section>
 
       <!-- ==========================================
-           タブ5: ルール確認・JSONバックアップ/復元
+           タブ5: ルール確認・年払い予定・バックアップ
            ========================================== -->
       <section id="tab-rules" class="tab-content">
+        <!-- 年払い・特別支出の予定メモ -->
+        <div class="card">
+          <div class="card-header">
+            <h2>📅 年払い・特別支出の予定メモ</h2>
+            <span class="record-count" id="special-events-count">0件</span>
+          </div>
+          <form id="special-event-form" style="margin-bottom: 16px;">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="event-month">予定年月 <span class="required">*</span></label>
+                <input type="month" id="event-month" required>
+              </div>
+              <div class="form-group">
+                <label for="event-title">項目名 <span class="required">*</span></label>
+                <input type="text" id="event-title" required placeholder="例: 住民税 / Amazonプライム年払い">
+              </div>
+              <div class="form-group">
+                <label for="event-amount">予定金額（円）</label>
+                <input type="number" id="event-amount" min="0" step="1" value="0">
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-sm">予定を追加する</button>
+            </div>
+          </form>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>予定年月</th>
+                  <th>項目名</th>
+                  <th class="num">予定金額</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="special-events-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="rules-grid">
           <div class="card">
             <div class="card-header">
@@ -615,6 +691,6 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261129-9"></script>
+  <script src="app.js?v=20261129-10"></script>
 </body>
 </html>
