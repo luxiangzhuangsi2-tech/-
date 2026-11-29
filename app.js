@@ -1021,36 +1021,68 @@
   }
 
   /**
-   * 画像選択時のプレビュー＆Base64変換
+   * 画像をリサイズ・圧縮して軽量なJPEG Base64に変換する
    */
-  function handleAiImageSelect(e) {
+  function compressImageFile(file, maxSide = 1280, quality = 0.8) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("画像の読み込みに失敗しました"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("画像のデコードに失敗しました"));
+        img.onload = () => {
+          let { width, height } = img;
+          if (width > maxSide || height > maxSide) {
+            if (width >= height) {
+              height = Math.round((height * maxSide) / width);
+              width = maxSide;
+            } else {
+              width = Math.round((width * maxSide) / height);
+              height = maxSide;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          const commaIdx = dataUrl.indexOf(",");
+          const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+          resolve({ mimeType: "image/jpeg", base64, dataUrl });
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /**
+   * 画像選択時のプレビュー＆自動圧縮・Base64変換
+   */
+  async function handleAiImageSelect(e) {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
     selectedAiImages = [];
     el.aiImagePreview.innerHTML = "";
 
-    files.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = String(reader.result);
-        const commaIdx = dataUrl.indexOf(",");
-        const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-        selectedAiImages.push({
-          mimeType: file.type || "image/png",
-          base64,
-          dataUrl,
-        });
+    for (const file of files) {
+      try {
+        const compressed = await compressImageFile(file);
+        selectedAiImages.push(compressed);
 
         const img = document.createElement("img");
-        img.src = dataUrl;
+        img.src = compressed.dataUrl;
         img.className = "ai-preview-thumb";
         img.alt = file.name;
         el.aiImagePreview.appendChild(img);
         el.btnAiClearImages.hidden = false;
-      };
-      reader.readAsDataURL(file);
-    });
+      } catch (err) {
+        alert(`${file.name} の読み込みに失敗しました: ${err.message}`);
+      }
+    }
   }
 
   function clearAiImages() {
