@@ -1,0 +1,9 @@
+# 環境変数ファイル（秘密情報を含むため絶対にGitに上げない）
+.env
+.env.local
+.env.*.local
+
+# OS・エディタ・ログの一時ファイル
+.DS_Store
+Thumbs.db
+*.log

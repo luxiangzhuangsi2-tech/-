@@ -9,11 +9,11 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-// 混雑時や制限時に順番に試すモデル候補リスト（先頭が優先）
+// 混雑時や制限時に順番に試すモデル候補リスト（高速・安定の Flash-Lite を最優先）
 const MODEL_CANDIDATES = [
-  "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
 ];
 
 // 参考概算単価（USD / 100万トークンあたり。正確な請求額はGoogle Cloud Billingを確認）
@@ -124,30 +124,34 @@ Deno.serve(async (req) => {
 
     for (const modelName of MODEL_CANDIDATES) {
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiApiKey}`;
-      const geminiRes = await fetch(geminiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: "user", parts }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.2,
-          },
-        }),
-      });
+      try {
+        const geminiRes = await fetch(geminiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(25000),
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.2,
+            },
+          }),
+        });
 
-      const resJson = await geminiRes.json();
-      if (geminiRes.ok) {
-        geminiData = resJson;
-        usedModel = modelName;
-        break;
-      }
+        const resJson = await geminiRes.json();
+        if (geminiRes.ok) {
+          geminiData = resJson;
+          usedModel = modelName;
+          break;
+        }
 
-      lastErrorMessage = resJson?.error?.message || `HTTP ${geminiRes.status} エラー`;
-      // 混雑(503/429)やモデル利用不可(404/400)の場合は次の候補モデルを試す
-      if (![400, 404, 429, 500, 503].includes(geminiRes.status)) {
-        break;
+        lastErrorMessage = resJson?.error?.message || `HTTP ${geminiRes.status} エラー`;
+        if (![400, 404, 429, 500, 503].includes(geminiRes.status)) {
+          break;
+        }
+      } catch (fetchErr) {
+        lastErrorMessage = fetchErr instanceof Error ? fetchErr.message : "タイムアウトまたは通信エラー";
       }
     }
 
