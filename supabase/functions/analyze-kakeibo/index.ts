@@ -9,7 +9,12 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const MODEL_NAME = "gemini-3.8-flash";
+// 混雑時や制限時に順番に試すモデル候補リスト（先頭が優先）
+const MODEL_CANDIDATES = [
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+];
 
 // 参考概算単価（USD / 100万トークンあたり。正確な請求額はGoogle Cloud Billingを確認）
 const PRICE_INPUT_PER_1M = 0.30;
@@ -102,32 +107,53 @@ Deno.serve(async (req) => {
       }
     }
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${geminiApiKey}`;
-    const geminiRes = await fetch(geminiUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.2,
-        },
-      }),
-    });
+    let geminiData: Record<string, unknown> | null = null;
+    let usedModel = MODEL_CANDIDATES[0];
+    let lastErrorMessage = "Gemini API呼び出しに失敗しました";
 
-    const geminiData = await geminiRes.json();
-    if (!geminiRes.ok) {
+    for (const modelName of MODEL_CANDIDATES) {
+      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiApiKey}`;
+      const geminiRes = await fetch(geminiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts }],
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.2,
+          },
+        }),
+      });
+
+      const resJson = await geminiRes.json();
+      if (geminiRes.ok) {
+        geminiData = resJson;
+        usedModel = modelName;
+        break;
+      }
+
+      lastErrorMessage = resJson?.error?.message || `HTTP ${geminiRes.status} エラー`;
+      // 混雑(503/429)やモデル利用不可(404/400)の場合は次の候補モデルを試す
+      if (![400, 404, 429, 500, 503].includes(geminiRes.status)) {
+        break;
+      }
+    }
+
+    if (!geminiData) {
       return new Response(
-        JSON.stringify({ error: geminiData?.error?.message || "Gemini API呼び出しに失敗しました" }),
+        JSON.stringify({ error: lastErrorMessage }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const rawText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    const candidates = (geminiData.candidates as Array<Record<string, unknown>>) || [];
+    const firstContent = (candidates[0]?.content as Record<string, unknown>) || {};
+    const contentParts = (firstContent.parts as Array<Record<string, unknown>>) || [];
+    const rawText = String(contentParts[0]?.text || "{}");
     const parsedResult = JSON.parse(rawText);
 
-    const usage = geminiData?.usageMetadata || {};
+    const usage = (geminiData.usageMetadata as Record<string, number>) || {};
     const promptTokens = usage.promptTokenCount || 0;
     const outputTokens = usage.candidatesTokenCount || 0;
     const totalTokens = usage.totalTokenCount || promptTokens + outputTokens;
@@ -139,7 +165,7 @@ Deno.serve(async (req) => {
       JSON.stringify({
         result: parsedResult,
         usage: {
-          model: MODEL_NAME,
+          model: usedModel,
           prompt_tokens: promptTokens,
           output_tokens: outputTokens,
           total_tokens: totalTokens,
