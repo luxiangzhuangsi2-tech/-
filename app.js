@@ -1098,7 +1098,16 @@
       });
 
       if (error) {
-        throw new Error(error.message || "Edge Function の呼び出しに失敗しました");
+        let detailMsg = error.message || "Edge Function の呼び出しに失敗しました";
+        if (error.context && typeof error.context.json === "function") {
+          try {
+            const errBody = await error.context.json();
+            if (errBody?.error) detailMsg = errBody.error;
+          } catch {
+            // JSON解析に失敗した場合は元のメッセージを使用
+          }
+        }
+        throw new Error(detailMsg);
       }
       if (data?.error) {
         throw new Error(data.error);
