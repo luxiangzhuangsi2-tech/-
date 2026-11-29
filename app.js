@@ -1135,7 +1135,7 @@
       const newLog = {
         user_id: currentUser.id,
         month,
-        model: usage.model || "gemini-2.5-flash",
+        model: usage.model || "gemini-3.8-flash",
         prompt_tokens: usage.prompt_tokens || 0,
         output_tokens: usage.output_tokens || 0,
         total_tokens: usage.total_tokens || 0,
