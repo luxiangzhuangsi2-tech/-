@@ -1181,6 +1181,43 @@
         }
       }
 
+      // 複数枚スクショ時の重複行の排除と、楽天/PayPay合計の正確な再計算
+      const { data: latestRep } = await supabaseClient
+        .from("ai_reports")
+        .select("*")
+        .eq("user_id", currentUser.id)
+        .eq("month", month)
+        .maybeSingle();
+
+      if (latestRep && Array.isArray(latestRep.card_items) && latestRep.card_items.length > 0) {
+        const seen = new Set();
+        const deduped = [];
+        for (const it of latestRep.card_items) {
+          const cardName = it.card || "";
+          const key = `${cardName}|${it.date || ""}|${it.merchant || ""}|${toNonNegativeInt(it.amount)}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            deduped.push(it);
+          }
+        }
+        const rakutenSum = deduped
+          .filter((it) => (it.card || "").includes("楽天"))
+          .reduce((s, it) => s + toNonNegativeInt(it.amount), 0);
+        const paypaySum = deduped
+          .filter((it) => (it.card || "").toLowerCase().includes("paypay"))
+          .reduce((s, it) => s + toNonNegativeInt(it.amount), 0);
+
+        await supabaseClient
+          .from("ai_reports")
+          .update({
+            card_items: deduped,
+            rakuten_total: rakutenSum > 0 ? rakutenSum : latestRep.rakuten_total,
+            paypay_total: paypaySum > 0 ? paypaySum : latestRep.paypay_total,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", latestRep.id);
+      }
+
       await loadCloudData();
       renderAiSection();
       clearAiImages();
