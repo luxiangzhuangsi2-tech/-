@@ -541,7 +541,10 @@
         <div class="card">
           <div class="card-header">
             <h3>💳 楽天カード利用明細</h3>
-            <span class="record-count" id="ai-rakuten-items-count">0件</span>
+            <div class="header-actions-inline">
+              <span class="record-count" id="ai-rakuten-items-count">0件</span>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-add-rakuten-item">＋ 明細を追加</button>
+            </div>
           </div>
           <div class="table-responsive">
             <table class="data-table">
@@ -551,6 +554,7 @@
                   <th>利用店名・内容</th>
                   <th>カテゴリ</th>
                   <th class="num">金額</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody id="ai-rakuten-items-tbody"></tbody>
@@ -561,7 +565,10 @@
         <div class="card">
           <div class="card-header">
             <h3>💳 PayPayカード利用明細</h3>
-            <span class="record-count" id="ai-paypay-items-count">0件</span>
+            <div class="header-actions-inline">
+              <span class="record-count" id="ai-paypay-items-count">0件</span>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-add-paypay-item">＋ 明細を追加</button>
+            </div>
           </div>
           <div class="table-responsive">
             <table class="data-table">
@@ -571,6 +578,7 @@
                   <th>利用店名・内容</th>
                   <th>カテゴリ</th>
                   <th class="num">金額</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody id="ai-paypay-items-tbody"></tbody>
@@ -735,6 +743,7 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=20261129-11"></script>
+  <script src="kakeibo-logic.js?v=20261130-1"></script>
+  <script src="app.js?v=20261130-1"></script>
 </body>
 </html>

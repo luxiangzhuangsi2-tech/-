@@ -328,7 +328,7 @@ ${JSON.stringify(context)}
   "paypay_total": 整数（画像から読み取ったPayPayカード利用合計。画像がない・不明な場合は0）,
   "card_items": [
     {
-      "date": "YYYY-MM-DD または MM/DD",
+      "date": "YYYY-MM-DD（画像に年がない場合は対象月 ${month} の年を使って YYYY-MM-DD 形式にする）",
       "card": "楽天カード または PayPayカード または その他",
       "merchant": "利用店名・内容",
       "amount": 整数（通常の支払いは正の整数、キャンセル・返金・減額・ポイント充当などのマイナス明細は必ず負の整数 例: -1500）,
@@ -376,6 +376,23 @@ ${JSON.stringify(context)}
       return Number.isFinite(n) ? Math.round(n) : 0;
     };
 
+    const normalizeDate = (dateStr: unknown) => {
+      const raw = String(dateStr || "").trim();
+      const year = /^\d{4}-\d{2}/.test(String(month || "")) ? String(month).slice(0, 4) : "";
+      let m = raw.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
+      if (m) return `${m[1]}-${String(Number(m[2])).padStart(2, "0")}-${String(Number(m[3])).padStart(2, "0")}`;
+      m = raw.match(/^(\d{1,2})[-/.月](\d{1,2})日?$/);
+      if (m && year) return `${year}-${String(Number(m[1])).padStart(2, "0")}-${String(Number(m[2])).padStart(2, "0")}`;
+      return raw;
+    };
+
+    const normalizeCard = (c: unknown) => {
+      const s = String(c || "").trim();
+      if (s.includes("楽天")) return "楽天カード";
+      if (s.toLowerCase().includes("paypay")) return "PayPayカード";
+      return s || "その他";
+    };
+
     const { data: existingReport } = await supabaseClient
       .from("ai_reports")
       .select("rakuten_total, paypay_total, card_items, analysis_summary, next_month_goal")
@@ -386,37 +403,61 @@ ${JSON.stringify(context)}
     const existingItems = Array.isArray(existingReport?.card_items)
       ? (existingReport.card_items as Array<Record<string, unknown>>)
       : [];
-    const newItems = Array.isArray(parsedResult.card_items)
+    const rawNewItems = Array.isArray(parsedResult.card_items)
       ? (parsedResult.card_items as Array<Record<string, unknown>>)
       : [];
 
-    let mergedItems = newItems;
-    let rakutenTotal = toSignedInt(parsedResult.rakuten_total);
-    let paypayTotal = toSignedInt(parsedResult.paypay_total);
+    const normalizedNew = rawNewItems.map((it) => ({
+      date: normalizeDate(it.date),
+      card: cardHint === "rakuten" ? "楽天カード" : cardHint === "paypay" ? "PayPayカード" : normalizeCard(it.card),
+      merchant: String(it.merchant || "").trim(),
+      amount: toSignedInt(it.amount),
+      category: String(it.category || "その他").trim() || "その他",
+    }));
 
+    let mergedRaw: Array<Record<string, unknown>>;
     if (append) {
-      const normalizedNew = newItems.map((it) => ({
-        ...it,
-        card: cardHint === "rakuten" ? "楽天カード" : cardHint === "paypay" ? "PayPayカード" : it.card,
-      }));
-      mergedItems = [...existingItems, ...normalizedNew];
-      rakutenTotal = toSignedInt(existingReport?.rakuten_total) + toSignedInt(parsedResult.rakuten_total);
-      paypayTotal = toSignedInt(existingReport?.paypay_total) + toSignedInt(parsedResult.paypay_total);
+      mergedRaw = [...existingItems, ...normalizedNew];
     } else if (cardHint === "rakuten") {
-      const normalizedNew = newItems.map((it) => ({ ...it, card: "楽天カード" }));
-      const keptOther = existingItems.filter((it) => it.card !== "楽天カード");
-      mergedItems = [...normalizedNew, ...keptOther];
-      if (rakutenTotal === 0) {
-        rakutenTotal = normalizedNew.reduce((s, it) => s + toSignedInt(it.amount), 0);
-      }
-      paypayTotal = toSignedInt(existingReport?.paypay_total);
+      const keptOther = existingItems.filter((it) => normalizeCard(it.card) !== "楽天カード");
+      mergedRaw = [...normalizedNew, ...keptOther];
     } else if (cardHint === "paypay") {
-      const normalizedNew = newItems.map((it) => ({ ...it, card: "PayPayカード" }));
-      const keptOther = existingItems.filter((it) => it.card !== "PayPayカード");
-      mergedItems = [...keptOther, ...normalizedNew];
-      if (paypayTotal === 0) {
-        paypayTotal = normalizedNew.reduce((s, it) => s + toSignedInt(it.amount), 0);
+      const keptOther = existingItems.filter((it) => normalizeCard(it.card) !== "PayPayカード");
+      mergedRaw = [...keptOther, ...normalizedNew];
+    } else {
+      mergedRaw = normalizedNew;
+    }
+
+    const seen = new Set<string>();
+    const mergedItems: Array<Record<string, unknown>> = [];
+    for (const raw of mergedRaw) {
+      const it = {
+        date: normalizeDate(raw.date),
+        card: normalizeCard(raw.card),
+        merchant: String(raw.merchant || "").trim(),
+        amount: toSignedInt(raw.amount),
+        category: String(raw.category || "その他").trim() || "その他",
+      };
+      const key = `${it.card}|${it.date}|${it.merchant}|${it.amount}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        mergedItems.push(it);
       }
+    }
+
+    const rakutenItems = mergedItems.filter((it) => it.card === "楽天カード");
+    const paypayItems = mergedItems.filter((it) => it.card === "PayPayカード");
+
+    let rakutenTotal = rakutenItems.length > 0
+      ? rakutenItems.reduce((s, it) => s + toSignedInt(it.amount), 0)
+      : toSignedInt(parsedResult.rakuten_total);
+    let paypayTotal = paypayItems.length > 0
+      ? paypayItems.reduce((s, it) => s + toSignedInt(it.amount), 0)
+      : toSignedInt(parsedResult.paypay_total);
+
+    if (!append && cardHint === "rakuten" && paypayItems.length === 0) {
+      paypayTotal = toSignedInt(existingReport?.paypay_total);
+    } else if (!append && cardHint === "paypay" && rakutenItems.length === 0) {
       rakutenTotal = toSignedInt(existingReport?.rakuten_total);
     }
 

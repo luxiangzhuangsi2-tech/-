@@ -43,6 +43,8 @@
   let selectedAiImages = [];
   let aiChatMessages = [];
   let aiChatMonth = "";
+  let editingCardItemIndex = -1;
+  let pendingNewCardItem = null;
   const chartInstances = {};
 
   let supabaseClient = null;
@@ -153,6 +155,8 @@
     aiRakutenItemsTbody: $("ai-rakuten-items-tbody"),
     aiPaypayItemsCount: $("ai-paypay-items-count"),
     aiPaypayItemsTbody: $("ai-paypay-items-tbody"),
+    btnAddRakutenItem: $("btn-add-rakuten-item"),
+    btnAddPaypayItem: $("btn-add-paypay-item"),
     aiLogCount: $("ai-log-count"),
     aiLogTokens: $("ai-log-tokens"),
     aiLogUsd: $("ai-log-usd"),
@@ -958,6 +962,39 @@
   // ========================================================================
   // AI分析・カード明細・利用ログ
   // ========================================================================
+  const saveAiCardItems = async (targetMonth, nextItems, toastMessage) => {
+    const cleanItems = window.KakeiboLogic.dedupeCardItems(nextItems, targetMonth);
+    const { rakutenTotal, paypayTotal } = window.KakeiboLogic.calcCardTotals(cleanItems);
+    const existing = aiReports.find((r) => r.month === targetMonth);
+    const reportObj = {
+      month: targetMonth,
+      rakuten_total: rakutenTotal,
+      paypay_total: paypayTotal,
+      card_items: cleanItems,
+      analysis_summary: existing?.analysis_summary || "",
+      next_month_goal: existing?.next_month_goal || "",
+      updated_at: new Date().toISOString(),
+    };
+
+    if (isCloudMode && supabaseClient) {
+      const { error } = await supabaseClient
+        .from("ai_reports")
+        .upsert({ user_id: currentUser.id, ...reportObj }, { onConflict: "user_id,month" });
+      if (error) return alert(`明細の保存に失敗しました: ${error.message}`);
+      await loadCloudData();
+    } else {
+      const idx = aiReports.findIndex((r) => r.month === targetMonth);
+      if (idx >= 0) aiReports[idx] = reportObj;
+      else aiReports.push(reportObj);
+      saveLocalData();
+    }
+
+    editingCardItemIndex = -1;
+    pendingNewCardItem = null;
+    renderAll();
+    if (toastMessage) showToast(toastMessage);
+  };
+
   const renderAiSection = () => {
     const targetMonth = el.aiTargetMonth.value || getTodayString().slice(0, 7);
     el.aiReportMonthLabel.textContent = targetMonth;
@@ -972,26 +1009,125 @@
     el.aiNextGoal.value = report?.next_month_goal || "";
     el.btnApplyCardTotals.hidden = rakutenTotal === 0 && paypayTotal === 0;
 
-    const renderCardTable = (tbody, countEl, list, label) => {
-      countEl.textContent = `${list.length}件`;
+    const createInlineInput = (value, type = "text", extraClass = "", placeholder = "") => {
+      const input = document.createElement("input");
+      input.type = type;
+      input.value = value;
+      input.className = `inline-edit-input ${extraClass}`.trim();
+      if (placeholder) input.placeholder = placeholder;
+      return input;
+    };
+
+    const renderCardTable = (tbody, countEl, cardName, label) => {
+      const indexedList = items
+        .map((it, idx) => ({ item: it, origIndex: idx }))
+        .filter(({ item }) => window.KakeiboLogic.normalizeCardName(item.card) === cardName);
+      const hasPending = pendingNewCardItem && pendingNewCardItem.month === targetMonth && pendingNewCardItem.card === cardName;
+
+      countEl.textContent = `${indexedList.length}件`;
       tbody.innerHTML = "";
-      if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;color:#64748b;">${targetMonth} の${label}明細はまだありません</td></tr>`;
+
+      if (indexedList.length === 0 && !hasPending) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;">${targetMonth} の${label}明細はまだありません</td></tr>`;
         return;
       }
-      list.forEach((it) => {
+
+      const appendEditableRow = (it, origIndex, isNew) => {
+        const tr = document.createElement("tr");
+        const inDate = createInlineInput(it.date || `${targetMonth}-01`, "text", "", "YYYY-MM-DD");
+        const inMerchant = createInlineInput(it.merchant || "", "text", "", "利用店名・内容");
+        const inCategory = createInlineInput(it.category || "その他", "text", "", "食費・趣味等");
+        const inAmount = createInlineInput(String(toSignedInt(it.amount)), "number", "num", "金額");
+
+        [inDate, inMerchant, inCategory, inAmount].forEach((inp) => {
+          const td = document.createElement("td");
+          td.appendChild(inp);
+          tr.appendChild(td);
+        });
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "table-actions";
+        const btnSave = document.createElement("button");
+        btnSave.type = "button";
+        btnSave.className = "btn btn-sm btn-primary";
+        btnSave.textContent = "保存";
+        btnSave.addEventListener("click", async () => {
+          const merchant = inMerchant.value.trim();
+          if (!merchant) return alert("利用店名・内容を入力してください");
+          const updated = {
+            date: window.KakeiboLogic.normalizeCardDate(inDate.value, targetMonth),
+            card: cardName,
+            merchant,
+            category: inCategory.value.trim() || "その他",
+            amount: window.KakeiboLogic.toSignedInt(inAmount.value),
+          };
+          const nextItems = [...items];
+          if (isNew) nextItems.push(updated);
+          else nextItems[origIndex] = updated;
+          await saveAiCardItems(targetMonth, nextItems, isNew ? "明細を追加しました" : "明細を更新しました");
+        });
+
+        const btnCancel = document.createElement("button");
+        btnCancel.type = "button";
+        btnCancel.className = "btn btn-sm btn-outline";
+        btnCancel.textContent = "取消";
+        btnCancel.addEventListener("click", () => {
+          editingCardItemIndex = -1;
+          pendingNewCardItem = null;
+          renderAiSection();
+        });
+
+        tdAct.append(btnSave, btnCancel);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      };
+
+      indexedList.forEach(({ item: it, origIndex }) => {
+        if (origIndex === editingCardItemIndex && !hasPending) {
+          appendEditableRow(it, origIndex, false);
+          return;
+        }
         const tr = document.createElement("tr");
         appendCell(tr, it.date || "-");
         appendCell(tr, it.merchant || "-");
         appendCell(tr, it.category || "-");
         const amt = toSignedInt(it.amount);
         appendCell(tr, formatYen(amt), `num ${amt < 0 ? "income" : "expense"}`);
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "table-actions";
+        const btnEdit = document.createElement("button");
+        btnEdit.type = "button";
+        btnEdit.className = "btn btn-sm btn-outline";
+        btnEdit.textContent = "編集";
+        btnEdit.addEventListener("click", () => {
+          pendingNewCardItem = null;
+          editingCardItemIndex = origIndex;
+          renderAiSection();
+        });
+
+        const btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "btn btn-sm btn-danger-outline";
+        btnDel.textContent = "削除";
+        btnDel.addEventListener("click", async () => {
+          if (!confirm(`「${it.merchant || "この明細"}（${formatYen(amt)}）」を削除しますか？`)) return;
+          const nextItems = items.filter((_, idx) => idx !== origIndex);
+          await saveAiCardItems(targetMonth, nextItems, "明細を削除し、合計を再計算しました");
+        });
+
+        tdAct.append(btnEdit, btnDel);
+        tr.appendChild(tdAct);
         tbody.appendChild(tr);
       });
+
+      if (hasPending) {
+        appendEditableRow(pendingNewCardItem, -1, true);
+      }
     };
 
-    renderCardTable(el.aiRakutenItemsTbody, el.aiRakutenItemsCount, items.filter((i) => (i.card || "").includes("楽天")), "楽天カード");
-    renderCardTable(el.aiPaypayItemsTbody, el.aiPaypayItemsCount, items.filter((i) => (i.card || "").toLowerCase().includes("paypay")), "PayPayカード");
+    renderCardTable(el.aiRakutenItemsTbody, el.aiRakutenItemsCount, "楽天カード", "楽天カード");
+    renderCardTable(el.aiPaypayItemsTbody, el.aiPaypayItemsCount, "PayPayカード", "PayPayカード");
 
     const currentYm = getTodayString().slice(0, 7);
     const monthLogs = aiUsageLogs.filter((l) => (l.created_at || "").startsWith(currentYm));
@@ -1128,24 +1264,16 @@
         .maybeSingle();
 
       if (latestRep && Array.isArray(latestRep.card_items) && latestRep.card_items.length > 0) {
-        const seen = new Set();
-        const deduped = [];
-        for (const it of latestRep.card_items) {
-          const amt = toSignedInt(it.amount);
-          const key = `${it.card || ""}|${it.date || ""}|${it.merchant || ""}|${amt}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            deduped.push({ ...it, amount: amt });
-          }
-        }
-        const rakutenSum = deduped.filter((it) => (it.card || "").includes("楽天")).reduce((s, it) => s + toSignedInt(it.amount), 0);
-        const paypaySum = deduped.filter((it) => (it.card || "").toLowerCase().includes("paypay")).reduce((s, it) => s + toSignedInt(it.amount), 0);
+        const deduped = window.KakeiboLogic.dedupeCardItems(latestRep.card_items, month);
+        const { rakutenTotal, paypayTotal } = window.KakeiboLogic.calcCardTotals(deduped);
+        const hasRakuten = deduped.some((it) => it.card === "楽天カード");
+        const hasPaypay = deduped.some((it) => it.card === "PayPayカード");
         await supabaseClient
           .from("ai_reports")
           .update({
             card_items: deduped,
-            rakuten_total: rakutenSum !== 0 ? rakutenSum : latestRep.rakuten_total,
-            paypay_total: paypaySum !== 0 ? paypaySum : latestRep.paypay_total,
+            rakuten_total: hasRakuten ? rakutenTotal : latestRep.rakuten_total,
+            paypay_total: hasPaypay ? paypayTotal : latestRep.paypay_total,
             updated_at: new Date().toISOString(),
           })
           .eq("id", latestRep.id);
@@ -1531,6 +1659,8 @@
     });
     el.dailyFilterMonth.addEventListener("change", renderDailySection);
     el.aiTargetMonth.addEventListener("change", () => {
+      editingCardItemIndex = -1;
+      pendingNewCardItem = null;
       renderAiSection();
       resetAiChat();
     });
@@ -1549,6 +1679,14 @@
     el.aiImageInput.addEventListener("change", handleAiImageSelect);
     el.btnAiClearImages.addEventListener("click", clearAiImages);
     el.btnRunAiAnalysis.addEventListener("click", handleRunAiAnalysis);
+    const startAddCardItem = (cardName) => {
+      const month = el.aiTargetMonth.value || currentYm;
+      editingCardItemIndex = -1;
+      pendingNewCardItem = { month, card: cardName, date: `${month}-01`, merchant: "", category: "その他", amount: 0 };
+      renderAiSection();
+    };
+    el.btnAddRakutenItem.addEventListener("click", () => startAddCardItem("楽天カード"));
+    el.btnAddPaypayItem.addEventListener("click", () => startAddCardItem("PayPayカード"));
     el.btnAiChatStart.addEventListener("click", handleStartAiChat);
     el.btnAiChatSend.addEventListener("click", handleSendAiChat);
     el.btnAiChatFinalize.addEventListener("click", handleFinalizeAiChat);

@@ -768,6 +768,28 @@ body {
   cursor: not-allowed;
 }
 
+.header-actions-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-edit-input {
+  width: 100%;
+  min-width: 72px;
+  padding: 5px 7px;
+  border: 1px solid #94a3b8;
+  border-radius: 5px;
+  font-size: 0.85rem;
+  font-family: inherit;
+  background: #fff;
+}
+
+.inline-edit-input.num {
+  text-align: right;
+  max-width: 105px;
+}
+
 /* 月次予算診断＆円グラフ */
 .budget-diagnosis-grid {
   display: grid;
