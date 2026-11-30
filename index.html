@@ -455,13 +455,13 @@
           </div>
         </div>
 
-        <!-- スクショアップロード＆分析実行 -->
+        <!-- スクショアップロード＆明細読取 -->
         <div class="card">
           <div class="card-header">
-            <h3>📷 カード明細スクショ読取＆AI分析</h3>
+            <h3>📷 カード明細スクショ読取</h3>
           </div>
           <p class="help-text" style="margin-bottom: 12px;">
-            楽天カード・PayPayカードの明細スクリーンショットを選んでボタンを押すと、Gemini API が明細・今月の振り返り・来月の目標を自動作成します（画像なしでも今月の収支・毎日記録だけで分析できます）。
+            楽天カード・PayPayカードの明細スクリーンショットを選んでボタンを押すと、カード明細と合計金額を読み取って保存します（振り返り・目標は上書きしません）。
           </p>
           <div class="form-group" style="margin-bottom: 12px;">
             <label for="ai-card-type">対象カード（登録時の指定）</label>
@@ -478,9 +478,34 @@
           </div>
           <div id="ai-image-preview" class="ai-image-preview"></div>
           <div class="form-actions" style="margin-top: 14px;">
-            <button type="button" class="btn btn-primary" id="btn-run-ai-analysis">🤖 AIで明細読取＆今月を分析する</button>
+            <button type="button" class="btn btn-primary" id="btn-run-ai-analysis">📷 スクショから明細を読み取る</button>
           </div>
           <p id="ai-status-msg" class="help-text" style="margin-top: 8px;"></p>
+        </div>
+
+        <!-- ペンしろうとの振り返りチャット -->
+        <div class="card">
+          <div class="card-header">
+            <h3>🐧 ペンしろうと今月を振り返る（作戦会議チャット）</h3>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-ai-chat-reset">最初からやり直す</button>
+          </div>
+          <p class="help-text" style="margin-bottom: 12px;">
+            侍になりたい子どもペンギン「ペンしろう」が、今月の収支・カード明細・無駄遣いメモ・来月の予定を見て突っ込みを入れます。2〜3往復擦り合わせてから「確定する」を押すと、具体的な振り返りと来月の目標が保存されます。
+          </p>
+          <div id="ai-chat-messages" class="ai-chat-messages">
+            <div class="ai-chat-empty">「作戦会議を始める」を押すと、ペンしろうが今月の家計をチェックして質問するでござる！</div>
+          </div>
+          <div class="ai-chat-controls">
+            <div class="ai-chat-input-row">
+              <textarea id="ai-chat-input" rows="2" placeholder="ペンしろうの質問に答える（例：〇〇は仕事用で必要だった、来月はコンビニ減らす等）" disabled></textarea>
+              <button type="button" class="btn btn-primary" id="btn-ai-chat-send" disabled>送信</button>
+            </div>
+            <div class="form-actions" style="margin-top: 10px;">
+              <button type="button" class="btn btn-outline" id="btn-ai-chat-start">🐧 作戦会議を始める</button>
+              <button type="button" class="btn btn-primary" id="btn-ai-chat-finalize" disabled>✍️ この内容で振り返り＆来月の目標を確定する</button>
+            </div>
+            <p id="ai-chat-status" class="help-text" style="margin-top: 8px;"></p>
+          </div>
         </div>
 
         <!-- AI分析結果＆来月の目標 -->

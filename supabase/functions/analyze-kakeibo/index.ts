@@ -59,8 +59,255 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json();
-    const { month, images = [], monthlyRecord = null, dailySummary = null, cardHint = "auto", append = false } = body;
+    const {
+      mode = "ocr",
+      month,
+      images = [],
+      monthlyRecord = null,
+      dailySummary = null,
+      cardHint = "auto",
+      append = false,
+      messages = [],
+      context = null,
+    } = body;
 
+    const callGemini = async (systemPrompt: string, contents: Array<Record<string, unknown>>, jsonMode: boolean, temperature = 0.2) => {
+      let geminiData: Record<string, unknown> | null = null;
+      let usedModel = MODEL_CANDIDATES[0];
+      let lastErrorMessage = "Gemini API呼び出しに失敗しました";
+
+      const generationConfig: Record<string, unknown> = { temperature };
+      if (jsonMode) {
+        generationConfig.responseMimeType = "application/json";
+      }
+
+      for (const modelName of MODEL_CANDIDATES) {
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiApiKey}`;
+        try {
+          const geminiRes = await fetch(geminiUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(25000),
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig,
+            }),
+          });
+
+          const resJson = await geminiRes.json();
+          if (geminiRes.ok) {
+            geminiData = resJson;
+            usedModel = modelName;
+            break;
+          }
+
+          lastErrorMessage = resJson?.error?.message || `HTTP ${geminiRes.status} エラー`;
+          if (![400, 404, 429, 500, 503].includes(geminiRes.status)) {
+            break;
+          }
+        } catch (fetchErr) {
+          lastErrorMessage = fetchErr instanceof Error ? fetchErr.message : "タイムアウトまたは通信エラー";
+        }
+      }
+
+      if (!geminiData) {
+        throw new Error(lastErrorMessage);
+      }
+
+      const candidates = (geminiData.candidates as Array<Record<string, unknown>>) || [];
+      const firstContent = (candidates[0]?.content as Record<string, unknown>) || {};
+      const contentParts = (firstContent.parts as Array<Record<string, unknown>>) || [];
+      const rawText = String(contentParts[0]?.text || "");
+
+      const usage = (geminiData.usageMetadata as Record<string, number>) || {};
+      const promptTokens = usage.promptTokenCount || 0;
+      const outputTokens = usage.candidatesTokenCount || 0;
+      const totalTokens = usage.totalTokenCount || promptTokens + outputTokens;
+      const estimatedUsd =
+        (promptTokens / 1_000_000) * PRICE_INPUT_PER_1M +
+        (outputTokens / 1_000_000) * PRICE_OUTPUT_PER_1M;
+
+      const logRow = {
+        user_id: user.id,
+        month,
+        model: usedModel,
+        prompt_tokens: promptTokens,
+        output_tokens: outputTokens,
+        total_tokens: totalTokens,
+        estimated_usd: Number(estimatedUsd.toFixed(6)),
+      };
+      await supabaseClient.from("ai_usage_logs").insert(logRow);
+
+      return {
+        rawText,
+        usage: {
+          model: usedModel,
+          prompt_tokens: promptTokens,
+          output_tokens: outputTokens,
+          total_tokens: totalTokens,
+          estimated_usd: logRow.estimated_usd,
+        },
+      };
+    };
+
+    // =========================================================================
+    // モード1: ペンしろうとの振り返りチャット (mode === "chat")
+    // =========================================================================
+    if (mode === "chat") {
+      const chatSystemPrompt = `
+あなたは「ペンしろう」という名前の、侍になりたい子どものペンギンです。
+ユーザーの家計管理を支える「軍師見習い」として、${month} の家計データをもとにユーザーと会話し、今月の振り返りと来月の具体的な節約目標を一緒に擦り合わせます。
+
+【キャラクター・口調ルール】
+- 一人称は「拙者」または「おいら」（例：「拙者、ペンしろうでござる！」「〜なのだ！」「〜でござるな！」）。
+- 子どもの侍らしい元気で素直な口調だが、お金のチェックには一切甘えず、しっかり数字を見て鋭く切り込む。
+- 「全体的に堅実です」「よく頑張りました」のような薄いお世辞や一般論は禁止。
+
+【家計の前提ルール】
+- 想定手取り基準: 170,000円（基本生活費・固定費計 129,865円 + カード通常枠 42,000円 = 171,865円）
+- ゴール: 節約すること。本当に必要だった支出と削れる支出を見極め、来月の具体的な目標（金額・回数・行動）を決めること。
+
+【会話の進め方】
+1. 渡されたデータ（今月の収支、前月データ、カード明細一覧、日次記録・無駄遣いメモ、来月以降の特別支出予定）の実数値を必ず確認する。
+2. 1回の発言で質問・深掘りする項目は「気になる支出2〜3個」に絞る。
+   - 「〇〇円の△△は、何に使ったお金でござるか？本当に必要だった？」
+   - 「無駄遣いメモに〇〇とあるが、来月はどうすれば防げそうでござるか？」
+   - 「来月は特別支出〇〇円が控えているから、ここを少し減らせないか？」
+3. ユーザーの返答を受けたら、事情を受け止めつつ「では来月は〇〇を△△円（または週〇回）までに抑えてみよう！」と具体的な数字・行動案を提案して擦り合わせる。
+4. 2〜3往復ほどで擦り合わせがまとまったら、「よし、方針が固まったでござる！『振り返り＆来月の目標を確定する』ボタンを押すのだ！」と案内する。
+5. 出力は読みやすい日本語の会話文（適度に改行・箇条書きを使う。JSONは出力しない）。
+
+【対象月の家計コンテキスト】
+${JSON.stringify(context)}
+`.trim();
+
+      const geminiContents = (Array.isArray(messages) ? messages : [])
+        .filter((m) => m && typeof m.text === "string" && m.text.trim().length > 0)
+        .map((m) => ({
+          role: m.role === "model" ? "model" : "user",
+          parts: [{ text: m.text }],
+        }));
+
+      if (geminiContents.length === 0) {
+        geminiContents.push({
+          role: "user",
+          parts: [
+            {
+              text: `${month} の家計を振り返りたいです。データを見て、気になる支出を2〜3個ピックアップして質問してください。`,
+            },
+          ],
+        });
+      }
+
+      try {
+        const { rawText, usage } = await callGemini(chatSystemPrompt, geminiContents, false, 0.5);
+        return new Response(
+          JSON.stringify({ reply: rawText.trim(), usage }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      } catch (err) {
+        return new Response(
+          JSON.stringify({ error: err instanceof Error ? err.message : "チャット生成に失敗しました" }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
+
+    // =========================================================================
+    // モード2: チャット内容から最終振り返り＆来月の目標を確定・保存 (mode === "finalize")
+    // =========================================================================
+    if (mode === "finalize") {
+      const finalizeSystemPrompt = `
+あなたは節約と家計管理をサポートする優秀な家計アナリスト（侍になりたい子どもペンギン「ペンしろう」）です。
+「${month} の家計コンテキスト」と「ユーザーとの振り返り会話履歴」をもとに、最終的な振り返りと来月の節約目標を以下のJSON形式のみで出力してください。
+
+【出力ルール（厳守）】
+1. analysis_summary（4〜6行程度の日本語）:
+   - 必ず実数値（収入・支出または収支差額、カード利用合計、無駄遣い回数、主な出費先と金額など）を含めること。
+   - 会話で判明した「その支出が何だったか」「必要だったか／削れそうか」の事実を反映すること。
+   - 「マイナス明細が正しく反映されました」などのシステム処理報告や、根拠のない薄い褒め言葉は禁止。
+2. next_month_goal（2〜4行程度の日本語）:
+   - 会話で擦り合わせた内容と、来月以降の特別支出予定を踏まえた「検証可能な具体目標」にすること。
+   - 「意識する」「心がける」「気をつける」といった精神論だけで終わらせない。
+   - 必ず「対象（どの費目・店・行動）」「上限金額または回数目安」「具体的アクション」を書くこと。
+3. 口調は、要点を押さえつつ読みやすい「ペンしろう」の子ども侍口調（「〜でござる」「〜なのだ」）を軽く添えてもよいが、後から見返してすぐ分かるよう数字と事実を最優先にすること。
+
+【出力JSONスキーマ】
+{
+  "analysis_summary": "具体的な今月の振り返り",
+  "next_month_goal": "検証可能な来月の節約目標"
+}
+
+【対象月の家計コンテキスト】
+${JSON.stringify(context)}
+`.trim();
+
+      const conversationText = (Array.isArray(messages) ? messages : [])
+        .map((m) => `${m.role === "model" ? "ペンしろう" : "ユーザー"}: ${m.text}`)
+        .join("\n\n");
+
+      const finalizeContents = [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `以下の振り返り会話の内容を踏まえて、${month} の最終振り返りと来月の目標をJSONで作成してください。\n\n${conversationText || "（会話履歴なし：家計コンテキストのみから具体的に作成してください）"}`,
+            },
+          ],
+        },
+      ];
+
+      let parsedFinalize: Record<string, unknown>;
+      let usageInfo: Record<string, unknown>;
+      try {
+        const { rawText, usage } = await callGemini(finalizeSystemPrompt, finalizeContents, true, 0.2);
+        parsedFinalize = JSON.parse(rawText || "{}");
+        usageInfo = usage;
+      } catch (err) {
+        return new Response(
+          JSON.stringify({ error: err instanceof Error ? err.message : "まとめ生成に失敗しました" }),
+          { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const { data: existingReport } = await supabaseClient
+        .from("ai_reports")
+        .select("rakuten_total, paypay_total, card_items")
+        .eq("user_id", user.id)
+        .eq("month", month)
+        .maybeSingle();
+
+      const reportRow = {
+        user_id: user.id,
+        month,
+        rakuten_total: existingReport?.rakuten_total ?? 0,
+        paypay_total: existingReport?.paypay_total ?? 0,
+        card_items: Array.isArray(existingReport?.card_items) ? existingReport.card_items : [],
+        analysis_summary: String(parsedFinalize.analysis_summary || ""),
+        next_month_goal: String(parsedFinalize.next_month_goal || ""),
+        updated_at: new Date().toISOString(),
+      };
+
+      const { error: repErr } = await supabaseClient
+        .from("ai_reports")
+        .upsert(reportRow, { onConflict: "user_id,month" });
+      if (repErr) {
+        return new Response(
+          JSON.stringify({ error: `分析結果のDB保存に失敗しました: ${repErr.message}` }),
+          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({ saved: true, result: parsedFinalize, usage: usageInfo }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // =========================================================================
+    // モード3: カード明細スクショ読取 (mode === "ocr" / デフォルト)
+    // =========================================================================
     const cardInstruction =
       cardHint === "rakuten"
         ? "ユーザーが「楽天カード」と指定しています。読み取った明細の card はすべて「楽天カード」にしてください。"
@@ -69,15 +316,11 @@ Deno.serve(async (req) => {
         : "画像の画面デザイン・色・ロゴ・アプリ名・利用先（例: 楽天ペイや楽天関連があれば「楽天カード」、PayPay保険やPayPay関連があれば「PayPayカード」）から各明細のカードを自動判定してください。";
 
     const systemPrompt = `
-あなたは節約と家計管理をサポートする優秀な家計アナリストです。
-ユーザーから提供される「${month} の家計データ（月次・日次）」と「クレジットカード明細のスクリーンショット画像（任意）」を読み取り、以下のJSON形式のみを出力してください。
+あなたは正確な明細読み取りアシスタントです。
+ユーザーから提供される「${month} のクレジットカード明細スクリーンショット画像」を読み取り、以下のJSON形式のみを出力してください。
 
 【カード種別の判定ルール】
 - ${cardInstruction}
-
-【家計の前提ルール】
-- 想定手取り基準: 170,000円（基本生活費・固定費計 129,865円 + カード通常枠 42,000円 = 171,865円）
-- ゴール: 節約すること。今月を振り返り、来月の具体的な目標を決めること。
 
 【出力JSONスキーマ（厳守）】
 {
@@ -91,9 +334,7 @@ Deno.serve(async (req) => {
       "amount": 整数（通常の支払いは正の整数、キャンセル・返金・減額・ポイント充当などのマイナス明細は必ず負の整数 例: -1500）,
       "category": "食費/日用品/交際費/固定費/趣味/その他 等"
     }
-  ],
-  "analysis_summary": "今月の収支・現金利用・無駄遣い回数・カード明細を踏まえた具体的な振り返り（3〜5行程度の日本語）",
-  "next_month_goal": "来月の節約に向けた具体的で実行しやすい目標（金額目安や行動目標を2〜3行の日本語で）"
+  ]
 }
 `.trim();
 
@@ -105,7 +346,6 @@ Deno.serve(async (req) => {
 添付画像枚数: ${images.length}枚
 `.trim();
 
-    // Gemini API リクエストの parts を構築
     const parts: Array<Record<string, unknown>> = [{ text: userText }];
     for (const img of images) {
       if (img?.base64 && img?.mimeType) {
@@ -118,73 +358,27 @@ Deno.serve(async (req) => {
       }
     }
 
-    let geminiData: Record<string, unknown> | null = null;
-    let usedModel = MODEL_CANDIDATES[0];
-    let lastErrorMessage = "Gemini API呼び出しに失敗しました";
-
-    for (const modelName of MODEL_CANDIDATES) {
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiApiKey}`;
-      try {
-        const geminiRes = await fetch(geminiUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(25000),
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: "user", parts }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.2,
-            },
-          }),
-        });
-
-        const resJson = await geminiRes.json();
-        if (geminiRes.ok) {
-          geminiData = resJson;
-          usedModel = modelName;
-          break;
-        }
-
-        lastErrorMessage = resJson?.error?.message || `HTTP ${geminiRes.status} エラー`;
-        if (![400, 404, 429, 500, 503].includes(geminiRes.status)) {
-          break;
-        }
-      } catch (fetchErr) {
-        lastErrorMessage = fetchErr instanceof Error ? fetchErr.message : "タイムアウトまたは通信エラー";
-      }
-    }
-
-    if (!geminiData) {
+    let parsedResult: Record<string, unknown>;
+    let usageInfo: Record<string, unknown>;
+    try {
+      const { rawText, usage } = await callGemini(systemPrompt, [{ role: "user", parts }], true, 0.2);
+      parsedResult = JSON.parse(rawText || "{}");
+      usageInfo = usage;
+    } catch (err) {
       return new Response(
-        JSON.stringify({ error: lastErrorMessage }),
+        JSON.stringify({ error: err instanceof Error ? err.message : "Gemini API呼び出しに失敗しました" }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    const candidates = (geminiData.candidates as Array<Record<string, unknown>>) || [];
-    const firstContent = (candidates[0]?.content as Record<string, unknown>) || {};
-    const contentParts = (firstContent.parts as Array<Record<string, unknown>>) || [];
-    const rawText = String(contentParts[0]?.text || "{}");
-    const parsedResult = JSON.parse(rawText);
-
-    const usage = (geminiData.usageMetadata as Record<string, number>) || {};
-    const promptTokens = usage.promptTokenCount || 0;
-    const outputTokens = usage.candidatesTokenCount || 0;
-    const totalTokens = usage.totalTokenCount || promptTokens + outputTokens;
-    const estimatedUsd =
-      (promptTokens / 1_000_000) * PRICE_INPUT_PER_1M +
-      (outputTokens / 1_000_000) * PRICE_OUTPUT_PER_1M;
-
-    const toInt = (v: unknown) => {
+    const toSignedInt = (v: unknown) => {
       const n = Number(v);
-      return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+      return Number.isFinite(n) ? Math.round(n) : 0;
     };
 
-    // 既存レポートがあれば取得し、片方のカード指定時はもう片方のカード明細を残す
     const { data: existingReport } = await supabaseClient
       .from("ai_reports")
-      .select("rakuten_total, paypay_total, card_items")
+      .select("rakuten_total, paypay_total, card_items, analysis_summary, next_month_goal")
       .eq("user_id", user.id)
       .eq("month", month)
       .maybeSingle();
@@ -197,8 +391,8 @@ Deno.serve(async (req) => {
       : [];
 
     let mergedItems = newItems;
-    let rakutenTotal = toInt(parsedResult.rakuten_total);
-    let paypayTotal = toInt(parsedResult.paypay_total);
+    let rakutenTotal = toSignedInt(parsedResult.rakuten_total);
+    let paypayTotal = toSignedInt(parsedResult.paypay_total);
 
     if (append) {
       const normalizedNew = newItems.map((it) => ({
@@ -206,35 +400,35 @@ Deno.serve(async (req) => {
         card: cardHint === "rakuten" ? "楽天カード" : cardHint === "paypay" ? "PayPayカード" : it.card,
       }));
       mergedItems = [...existingItems, ...normalizedNew];
-      rakutenTotal = toInt(existingReport?.rakuten_total) + toInt(parsedResult.rakuten_total);
-      paypayTotal = toInt(existingReport?.paypay_total) + toInt(parsedResult.paypay_total);
+      rakutenTotal = toSignedInt(existingReport?.rakuten_total) + toSignedInt(parsedResult.rakuten_total);
+      paypayTotal = toSignedInt(existingReport?.paypay_total) + toSignedInt(parsedResult.paypay_total);
     } else if (cardHint === "rakuten") {
       const normalizedNew = newItems.map((it) => ({ ...it, card: "楽天カード" }));
       const keptOther = existingItems.filter((it) => it.card !== "楽天カード");
       mergedItems = [...normalizedNew, ...keptOther];
       if (rakutenTotal === 0) {
-        rakutenTotal = normalizedNew.reduce((s, it) => s + toInt(it.amount), 0);
+        rakutenTotal = normalizedNew.reduce((s, it) => s + toSignedInt(it.amount), 0);
       }
-      paypayTotal = toInt(existingReport?.paypay_total);
+      paypayTotal = toSignedInt(existingReport?.paypay_total);
     } else if (cardHint === "paypay") {
       const normalizedNew = newItems.map((it) => ({ ...it, card: "PayPayカード" }));
       const keptOther = existingItems.filter((it) => it.card !== "PayPayカード");
       mergedItems = [...keptOther, ...normalizedNew];
       if (paypayTotal === 0) {
-        paypayTotal = normalizedNew.reduce((s, it) => s + toInt(it.amount), 0);
+        paypayTotal = normalizedNew.reduce((s, it) => s + toSignedInt(it.amount), 0);
       }
-      rakutenTotal = toInt(existingReport?.rakuten_total);
+      rakutenTotal = toSignedInt(existingReport?.rakuten_total);
     }
 
-    // ブラウザを閉じても結果が残るよう、Edge Function 側から直接 DB へ保存する
+    // 既存の振り返り・来月の目標は上書きせずに保持する
     const reportRow = {
       user_id: user.id,
       month,
       rakuten_total: rakutenTotal,
       paypay_total: paypayTotal,
       card_items: mergedItems,
-      analysis_summary: String(parsedResult.analysis_summary || ""),
-      next_month_goal: String(parsedResult.next_month_goal || ""),
+      analysis_summary: String(existingReport?.analysis_summary || ""),
+      next_month_goal: String(existingReport?.next_month_goal || ""),
       updated_at: new Date().toISOString(),
     };
 
@@ -248,28 +442,11 @@ Deno.serve(async (req) => {
       );
     }
 
-    const logRow = {
-      user_id: user.id,
-      month,
-      model: usedModel,
-      prompt_tokens: promptTokens,
-      output_tokens: outputTokens,
-      total_tokens: totalTokens,
-      estimated_usd: Number(estimatedUsd.toFixed(6)),
-    };
-    await supabaseClient.from("ai_usage_logs").insert(logRow);
-
     return new Response(
       JSON.stringify({
         saved: true,
         result: parsedResult,
-        usage: {
-          model: usedModel,
-          prompt_tokens: promptTokens,
-          output_tokens: outputTokens,
-          total_tokens: totalTokens,
-          estimated_usd: logRow.estimated_usd,
-        },
+        usage: usageInfo,
       }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );

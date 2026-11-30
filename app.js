@@ -41,6 +41,8 @@
   let aiUsageLogs = [];
   let specialEvents = [];
   let selectedAiImages = [];
+  let aiChatMessages = [];
+  let aiChatMonth = "";
   const chartInstances = {};
 
   let supabaseClient = null;
@@ -133,6 +135,13 @@
     aiImagePreview: $("ai-image-preview"),
     btnRunAiAnalysis: $("btn-run-ai-analysis"),
     aiStatusMsg: $("ai-status-msg"),
+    aiChatMessages: $("ai-chat-messages"),
+    aiChatInput: $("ai-chat-input"),
+    btnAiChatStart: $("btn-ai-chat-start"),
+    btnAiChatSend: $("btn-ai-chat-send"),
+    btnAiChatFinalize: $("btn-ai-chat-finalize"),
+    btnAiChatReset: $("btn-ai-chat-reset"),
+    aiChatStatus: $("ai-chat-status"),
     aiReportMonthLabel: $("ai-report-month-label"),
     btnApplyCardTotals: $("btn-apply-card-totals"),
     aiRakutenTotal: $("ai-rakuten-total"),
@@ -1068,7 +1077,11 @@
   };
 
   const handleRunAiAnalysis = async () => {
-    if (!isCloudMode || !supabaseClient) return alert("AI分析機能は Supabase ログイン時に利用できます。");
+    if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます。");
+    if (selectedAiImages.length === 0) {
+      alert("読み取る明細スクリーンショットを選択してください。\n（画像なしでの振り返り・目標作成は下の「ペンしろうチャット」をご利用ください）");
+      return;
+    }
     const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
     const monthlyRecord = records.find((r) => r.month === month) || null;
     const monthDaily = dailyRecords.filter((d) => d.date.startsWith(month));
@@ -1080,22 +1093,23 @@
     };
 
     el.btnRunAiAnalysis.disabled = true;
-    el.aiStatusMsg.textContent = "Gemini AI が明細と家計データを解析中である...少々待つのだ！";
+    el.aiStatusMsg.textContent = "Gemini AI が明細画像を読み取り中である...少々待つのだ！";
 
     try {
       const cardHint = el.aiCardType.value || "auto";
-      const targets = selectedAiImages.length ? selectedAiImages : [null];
+      const targets = selectedAiImages;
       let totalUsedTokens = 0;
 
       for (let i = 0; i < targets.length; i++) {
-        if (targets.length > 1) el.aiStatusMsg.textContent = `Gemini AI が解析中である（${i + 1} / ${targets.length} 枚目）...`;
+        if (targets.length > 1) el.aiStatusMsg.textContent = `Gemini AI が明細を読み取り中（${i + 1} / ${targets.length} 枚目）...`;
         const img = targets[i];
         const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
           body: {
+            mode: "ocr",
             month,
             cardHint,
             append: i > 0,
-            images: img ? [{ mimeType: img.mimeType, base64: img.base64 }] : [],
+            images: [{ mimeType: img.mimeType, base64: img.base64 }],
             monthlyRecord,
             dailySummary,
           },
@@ -1140,13 +1154,195 @@
       await loadCloudData();
       renderAll();
       clearAiImages();
-      el.aiStatusMsg.textContent = `解析完了！（合計 ${totalUsedTokens.toLocaleString("ja-JP")} トークン使用）`;
-      showToast(`${month} のAI分析を保存しました`);
+      el.aiStatusMsg.textContent = `明細の読み取り完了！（合計 ${totalUsedTokens.toLocaleString("ja-JP")} トークン使用）`;
+      showToast(`${month} のカード明細を保存しました`);
     } catch (err) {
       el.aiStatusMsg.textContent = `エラー: ${err.message}`;
-      alert(`AI分析に失敗しました: ${err.message}`);
+      alert(`明細の読み取りに失敗しました: ${err.message}`);
     } finally {
       el.btnRunAiAnalysis.disabled = false;
+    }
+  };
+
+  // ========================================================================
+  // ペンしろうとの振り返りチャット（作戦会議＆確定保存）
+  // ========================================================================
+  const getPrevMonthString = (ym) => {
+    const [y, m] = ym.split("-").map(Number);
+    if (!y || !m) return "";
+    const d = new Date(y, m - 2, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  };
+
+  const buildAiContext = (month) => {
+    const monthlyRecord = records.find((r) => r.month === month) || null;
+    const prevMonth = getPrevMonthString(month);
+    const prevMonthlyRecord = prevMonth ? records.find((r) => r.month === prevMonth) || null : null;
+    const monthDaily = dailyRecords.filter((d) => d.date.startsWith(month));
+    const dailySummary = {
+      count: monthDaily.length,
+      cashTotal: monthDaily.reduce((s, d) => s + (d.cashAmount || 0), 0),
+      wasteCount: monthDaily.filter((d) => d.isWasteful).length,
+      items: monthDaily.slice(0, 31).map((d) => ({ date: d.date, cash: d.cashAmount, waste: d.isWasteful, memo: d.memo })),
+    };
+    const report = aiReports.find((r) => r.month === month) || null;
+    const upcomingSpecialEvents = specialEvents
+      .filter((ev) => ev.target_month >= month)
+      .slice(0, 10)
+      .map((ev) => ({ month: ev.target_month, title: ev.title, amount: ev.amount }));
+
+    return {
+      month,
+      monthlyRecord,
+      prevMonthlyRecord,
+      dailySummary,
+      cardTotals: {
+        rakuten: report?.rakuten_total || 0,
+        paypay: report?.paypay_total || 0,
+      },
+      cardItems: Array.isArray(report?.card_items) ? report.card_items : [],
+      upcomingSpecialEvents,
+    };
+  };
+
+  const renderAiChat = () => {
+    const hasStarted = aiChatMessages.length > 0;
+    el.aiChatInput.disabled = !hasStarted;
+    el.btnAiChatSend.disabled = !hasStarted;
+    el.btnAiChatFinalize.disabled = !hasStarted;
+    el.btnAiChatStart.hidden = hasStarted;
+
+    el.aiChatMessages.innerHTML = "";
+    if (!hasStarted) {
+      el.aiChatMessages.innerHTML = `<div class="ai-chat-empty">「作戦会議を始める」を押すと、ペンしろうが今月の家計をチェックして質問するでござる！</div>`;
+      return;
+    }
+
+    aiChatMessages.forEach((msg) => {
+      const row = document.createElement("div");
+      row.className = `ai-chat-bubble-row ${msg.role}`;
+
+      if (msg.role === "model") {
+        const avatar = document.createElement("div");
+        avatar.className = "ai-chat-avatar";
+        avatar.textContent = "🐧";
+        row.appendChild(avatar);
+      }
+
+      const wrap = document.createElement("div");
+      if (msg.role === "model") {
+        const name = document.createElement("div");
+        name.className = "ai-chat-name";
+        name.textContent = "ペンしろう（侍見習い）";
+        wrap.appendChild(name);
+      }
+
+      const bubble = document.createElement("div");
+      bubble.className = "ai-chat-bubble";
+      bubble.textContent = msg.text;
+      wrap.appendChild(bubble);
+      row.appendChild(wrap);
+      el.aiChatMessages.appendChild(row);
+    });
+    el.aiChatMessages.scrollTop = el.aiChatMessages.scrollHeight;
+  };
+
+  const resetAiChat = () => {
+    aiChatMessages = [];
+    aiChatMonth = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    el.aiChatInput.value = "";
+    el.aiChatStatus.textContent = "";
+    renderAiChat();
+  };
+
+  const setAiChatBusy = (busy, statusText = "") => {
+    el.btnAiChatStart.disabled = busy;
+    el.btnAiChatSend.disabled = busy || aiChatMessages.length === 0;
+    el.btnAiChatFinalize.disabled = busy || aiChatMessages.length === 0;
+    el.aiChatInput.disabled = busy || aiChatMessages.length === 0;
+    el.btnAiChatReset.disabled = busy;
+    el.aiChatStatus.textContent = statusText;
+  };
+
+  const handleStartAiChat = async () => {
+    if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます。");
+    const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    aiChatMonth = month;
+    aiChatMessages = [];
+    setAiChatBusy(true, "ペンしろうが家計簿を読み込み中である...少々待つのだ！");
+
+    try {
+      const context = buildAiContext(month);
+      const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
+        body: { mode: "chat", month, messages: [], context },
+      });
+      if (error) throw new Error(await extractEdgeError(error));
+      if (data?.error) throw new Error(data.error);
+
+      aiChatMessages.push({ role: "model", text: data.reply || "むむっ、返答が空でござる…" });
+      renderAiChat();
+      await loadCloudData();
+      renderAiSection();
+      setAiChatBusy(false, `ペンしろうが質問をくれたでござる！（${(data.usage?.total_tokens || 0).toLocaleString("ja-JP")} トークン）`);
+      el.aiChatInput.focus();
+    } catch (err) {
+      renderAiChat();
+      setAiChatBusy(false, `エラー: ${err.message}`);
+      alert(`チャット開始に失敗しました: ${err.message}`);
+    }
+  };
+
+  const handleSendAiChat = async () => {
+    if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます。");
+    const text = el.aiChatInput.value.trim();
+    if (!text) return;
+
+    const month = aiChatMonth || el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    aiChatMessages.push({ role: "user", text });
+    el.aiChatInput.value = "";
+    renderAiChat();
+    setAiChatBusy(true, "ペンしろうが考え中である...");
+
+    try {
+      const context = buildAiContext(month);
+      const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
+        body: { mode: "chat", month, messages: aiChatMessages, context },
+      });
+      if (error) throw new Error(await extractEdgeError(error));
+      if (data?.error) throw new Error(data.error);
+
+      aiChatMessages.push({ role: "model", text: data.reply || "むむっ、返答が空でござる…" });
+      renderAiChat();
+      await loadCloudData();
+      renderAiSection();
+      setAiChatBusy(false, `回答を受け取ったでござる（${(data.usage?.total_tokens || 0).toLocaleString("ja-JP")} トークン）`);
+      el.aiChatInput.focus();
+    } catch (err) {
+      setAiChatBusy(false, `エラー: ${err.message}`);
+      alert(`送信に失敗しました: ${err.message}`);
+    }
+  };
+
+  const handleFinalizeAiChat = async () => {
+    if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます。");
+    const month = aiChatMonth || el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    setAiChatBusy(true, "ペンしろうが最終まとめと来月の目標を清書中でござる...");
+
+    try {
+      const context = buildAiContext(month);
+      const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
+        body: { mode: "finalize", month, messages: aiChatMessages, context },
+      });
+      if (error) throw new Error(await extractEdgeError(error));
+      if (data?.error) throw new Error(data.error);
+
+      await loadCloudData();
+      renderAll();
+      setAiChatBusy(false, `振り返りと来月の目標を保存したでござる！（${(data.usage?.total_tokens || 0).toLocaleString("ja-JP")} トークン）`);
+      showToast(`${month} の振り返りと来月の目標を保存しました`);
+    } catch (err) {
+      setAiChatBusy(false, `エラー: ${err.message}`);
+      alert(`確定保存に失敗しました: ${err.message}`);
     }
   };
 
@@ -1334,7 +1530,10 @@
       el.categoryDrilldownBox.hidden = true;
     });
     el.dailyFilterMonth.addEventListener("change", renderDailySection);
-    el.aiTargetMonth.addEventListener("change", renderAiSection);
+    el.aiTargetMonth.addEventListener("change", () => {
+      renderAiSection();
+      resetAiChat();
+    });
 
     [el.inSalary, el.inTransport, el.inOther, el.outHousehold, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisa].forEach(
       (i) => i.addEventListener("input", updateLiveSummary)
@@ -1350,6 +1549,16 @@
     el.aiImageInput.addEventListener("change", handleAiImageSelect);
     el.btnAiClearImages.addEventListener("click", clearAiImages);
     el.btnRunAiAnalysis.addEventListener("click", handleRunAiAnalysis);
+    el.btnAiChatStart.addEventListener("click", handleStartAiChat);
+    el.btnAiChatSend.addEventListener("click", handleSendAiChat);
+    el.btnAiChatFinalize.addEventListener("click", handleFinalizeAiChat);
+    el.btnAiChatReset.addEventListener("click", resetAiChat);
+    el.aiChatInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !el.btnAiChatSend.disabled) {
+        e.preventDefault();
+        handleSendAiChat();
+      }
+    });
     el.btnSaveAiReport.addEventListener("click", async () => {
       const month = el.aiTargetMonth.value || currentYm;
       const existing = aiReports.find((r) => r.month === month);

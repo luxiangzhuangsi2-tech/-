@@ -671,6 +671,103 @@ body {
   border: 1px solid var(--border-color);
 }
 
+/* ペンしろう振り返りチャット */
+.ai-chat-messages {
+  background: #f8fafc;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 14px;
+  min-height: 160px;
+  max-height: 420px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.ai-chat-empty {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  text-align: center;
+  margin: auto 0;
+  padding: 20px 10px;
+}
+
+.ai-chat-bubble-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ai-chat-bubble-row.user {
+  justify-content: flex-end;
+}
+
+.ai-chat-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.ai-chat-bubble {
+  max-width: 82%;
+  padding: 10px 13px;
+  border-radius: 10px;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-chat-bubble-row.model .ai-chat-bubble {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: var(--text-main);
+  border-top-left-radius: 2px;
+}
+
+.ai-chat-bubble-row.user .ai-chat-bubble {
+  background: var(--primary);
+  color: #ffffff;
+  border-top-right-radius: 2px;
+}
+
+.ai-chat-name {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.ai-chat-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.ai-chat-input-row textarea {
+  flex: 1;
+  padding: 9px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.94rem;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.ai-chat-input-row textarea:disabled {
+  background: #f1f5f9;
+  cursor: not-allowed;
+}
+
 /* 月次予算診断＆円グラフ */
 .budget-diagnosis-grid {
   display: grid;
