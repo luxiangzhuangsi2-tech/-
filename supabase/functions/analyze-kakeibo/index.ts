@@ -313,14 +313,25 @@ ${JSON.stringify(context)}
         ? "ユーザーが「楽天カード」と指定しています。読み取った明細の card はすべて「楽天カード」にしてください。"
         : cardHint === "paypay"
         ? "ユーザーが「PayPayカード」と指定しています。読み取った明細の card はすべて「PayPayカード」にしてください。"
-        : "画像の画面デザイン・色・ロゴ・アプリ名・利用先（例: 楽天ペイや楽天関連があれば「楽天カード」、PayPay保険やPayPay関連があれば「PayPayカード」）から各明細のカードを自動判定してください。";
+        : [
+            "画像の画面デザイン・レイアウト・利用先から各明細のカードを自動判定してください。",
+            "- 楽天カードの特徴: ダークグレー/黒背景に白文字の縦リスト、「1回払い」「キャンセル等情報」、右寄せの「¥ x,xxx」、利用先に「楽天ペイ」「楽天証券」など。",
+            "- PayPayカードの特徴: 白背景の横表形式、「回数指定払い」「決済方法: PayPayカード / PayPayクレジット」「当月支払金額」列あり、利用先に「PayPayほけん」など。",
+          ].join("\n");
 
     const systemPrompt = `
 あなたは正確な明細読み取りアシスタントです。
 ユーザーから提供される「${month} のクレジットカード明細スクリーンショット画像」を読み取り、以下のJSON形式のみを出力してください。
 
 【カード種別の判定ルール】
-- ${cardInstruction}
+${cardInstruction}
+
+【読み取り厳守ルール】
+1. 「回数指定払い小計」「小計」「合計」「ご請求金額」などの集計行は絶対に card_items に入れないこと。
+2. 日付が画像に印字されていない明細（利用速報など）は、別の日付を推測せず date を空文字 "" にすること。
+3. 「キャンセル等情報」や「キャンセル」「返金」「減額」「ポイント充当」の行は、画像上の金額にマイナス記号が付いていなくても amount を必ず負の整数（例: -2127）にすること。
+4. PayPayカードのような表形式では「当月支払金額」または「利用金額」の金額を読み取り、手数料0円や繰越残高0円と混同しないこと。
+5. 証券口座の資産画面などクレジットカード明細ではない画像の場合は、card_items を空配列 []、rakuten_total と paypay_total を 0 にすること。
 
 【出力JSONスキーマ（厳守）】
 {
@@ -328,11 +339,11 @@ ${JSON.stringify(context)}
   "paypay_total": 整数（画像から読み取ったPayPayカード利用合計。画像がない・不明な場合は0）,
   "card_items": [
     {
-      "date": "YYYY-MM-DD（画像に年がない場合は対象月 ${month} の年を使って YYYY-MM-DD 形式にする）",
+      "date": "YYYY-MM-DD（年がない場合は対象月 ${month} の年を使用。画像に日付自体がない場合は空文字 \"\"）",
       "card": "楽天カード または PayPayカード または その他",
       "merchant": "利用店名・内容",
-      "amount": 整数（通常の支払いは正の整数、キャンセル・返金・減額・ポイント充当などのマイナス明細は必ず負の整数 例: -1500）,
-      "category": "食費/日用品/交際費/固定費/趣味/その他 等"
+      "amount": 整数（通常の支払いは正の整数、キャンセル・返金・減額・ポイント充当などは必ず負の整数 例: -2127）,
+      "category": "食費/日用品/交際費/固定費/交通費/趣味/美容/投資/その他 等"
     }
   ]
 }
@@ -378,6 +389,7 @@ ${JSON.stringify(context)}
 
     const normalizeDate = (dateStr: unknown) => {
       const raw = String(dateStr || "").trim();
+      if (!raw) return "";
       const year = /^\d{4}-\d{2}/.test(String(month || "")) ? String(month).slice(0, 4) : "";
       let m = raw.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/);
       if (m) return `${m[1]}-${String(Number(m[2])).padStart(2, "0")}-${String(Number(m[3])).padStart(2, "0")}`;
@@ -391,6 +403,12 @@ ${JSON.stringify(context)}
       if (s.includes("楽天")) return "楽天カード";
       if (s.toLowerCase().includes("paypay")) return "PayPayカード";
       return s || "その他";
+    };
+
+    const isSummaryRow = (merchant: unknown) => {
+      const s = String(merchant || "").replace(/\s+/g, "");
+      if (!s) return false;
+      return /^(回数指定払い)?小計$|^合計$|^総合計$|^ご請求金額$|^利用合計$|^お支払合計$/.test(s);
     };
 
     const { data: existingReport } = await supabaseClient
@@ -407,16 +425,18 @@ ${JSON.stringify(context)}
       ? (parsedResult.card_items as Array<Record<string, unknown>>)
       : [];
 
-    const normalizedNew = rawNewItems.map((it) => ({
-      date: normalizeDate(it.date),
-      card: cardHint === "rakuten" ? "楽天カード" : cardHint === "paypay" ? "PayPayカード" : normalizeCard(it.card),
-      merchant: String(it.merchant || "").trim(),
-      amount: toSignedInt(it.amount),
-      category: String(it.category || "その他").trim() || "その他",
-    }));
+    const normalizedNew = rawNewItems
+      .filter((it) => !isSummaryRow(it?.merchant))
+      .map((it) => ({
+        date: normalizeDate(it.date),
+        card: cardHint === "rakuten" ? "楽天カード" : cardHint === "paypay" ? "PayPayカード" : normalizeCard(it.card),
+        merchant: String(it.merchant || "").trim(),
+        amount: toSignedInt(it.amount),
+        category: String(it.category || "その他").trim() || "その他",
+      }));
 
     let mergedRaw: Array<Record<string, unknown>>;
-    if (append) {
+    if (append || normalizedNew.length === 0) {
       mergedRaw = [...existingItems, ...normalizedNew];
     } else if (cardHint === "rakuten") {
       const keptOther = existingItems.filter((it) => normalizeCard(it.card) !== "楽天カード");
@@ -431,6 +451,7 @@ ${JSON.stringify(context)}
     const seen = new Set<string>();
     const mergedItems: Array<Record<string, unknown>> = [];
     for (const raw of mergedRaw) {
+      if (isSummaryRow(raw?.merchant)) continue;
       const it = {
         date: normalizeDate(raw.date),
         card: normalizeCard(raw.card),

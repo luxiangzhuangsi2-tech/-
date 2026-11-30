@@ -157,6 +157,8 @@
     aiPaypayItemsTbody: $("ai-paypay-items-tbody"),
     btnAddRakutenItem: $("btn-add-rakuten-item"),
     btnAddPaypayItem: $("btn-add-paypay-item"),
+    btnClearRakutenItems: $("btn-clear-rakuten-items"),
+    btnClearPaypayItems: $("btn-clear-paypay-items"),
     aiLogCount: $("ai-log-count"),
     aiLogTokens: $("ai-log-tokens"),
     aiLogUsd: $("ai-log-usd"),
@@ -1157,7 +1159,7 @@
     });
   };
 
-  const compressImageFile = (file, maxSide = 960, quality = 0.7) =>
+  const compressImageFile = (file, maxSide = 1600, quality = 0.85) =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(new Error("画像の読み込みに失敗しました"));
@@ -1687,6 +1689,18 @@
     };
     el.btnAddRakutenItem.addEventListener("click", () => startAddCardItem("楽天カード"));
     el.btnAddPaypayItem.addEventListener("click", () => startAddCardItem("PayPayカード"));
+    const clearCardItems = async (cardName) => {
+      const month = el.aiTargetMonth.value || currentYm;
+      const report = aiReports.find((r) => r.month === month);
+      const items = Array.isArray(report?.card_items) ? report.card_items : [];
+      const targetCount = items.filter((it) => window.KakeiboLogic.normalizeCardName(it.card) === cardName).length;
+      if (targetCount === 0) return showToast(`${month} の${cardName}明細はありません`);
+      if (!confirm(`${month} の${cardName}明細（${targetCount}件）をすべて削除しますか？\n（もう片方のカード明細・振り返り・目標は残ります）`)) return;
+      const nextItems = items.filter((it) => window.KakeiboLogic.normalizeCardName(it.card) !== cardName);
+      await saveAiCardItems(month, nextItems, `${month} の${cardName}明細をすべて削除しました`);
+    };
+    el.btnClearRakutenItems.addEventListener("click", () => clearCardItems("楽天カード"));
+    el.btnClearPaypayItems.addEventListener("click", () => clearCardItems("PayPayカード"));
     el.btnAiChatStart.addEventListener("click", handleStartAiChat);
     el.btnAiChatSend.addEventListener("click", handleSendAiChat);
     el.btnAiChatFinalize.addEventListener("click", handleFinalizeAiChat);

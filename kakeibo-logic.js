@@ -61,12 +61,19 @@
     };
   };
 
+  const isSummaryRow = (merchant) => {
+    const s = String(merchant || "").replace(/\s+/g, "");
+    if (!s) return false;
+    return /^(回数指定払い)?小計$|^合計$|^総合計$|^ご請求金額$|^利用合計$|^お支払合計$/.test(s);
+  };
+
   const dedupeCardItems = (items, fallbackMonth = "") => {
     const list = Array.isArray(items) ? items : [];
     const seen = new Set();
     const deduped = [];
     for (const raw of list) {
       const it = normalizeCardItem(raw, fallbackMonth);
+      if (isSummaryRow(it.merchant)) continue;
       const key = `${it.card}|${it.date}|${it.merchant}|${it.amount}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -140,6 +147,7 @@
     normalizeCardName,
     normalizeCardDate,
     normalizeCardItem,
+    isSummaryRow,
     dedupeCardItems,
     calcCardTotals,
     mergeCardItems,

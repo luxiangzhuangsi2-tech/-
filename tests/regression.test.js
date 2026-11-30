@@ -107,7 +107,7 @@ test("DOM整合性チェック: app.js が参照する主要IDが index.html に
   }
 });
 
-test("Edge Function 契約チェック: 3モード実装とOCR非破壊仕様の維持", () => {
+test("Edge Function 契約チェック: 3モード実装とOCR非破壊・集計行除外仕様の維持", () => {
   const fnCode = fs.readFileSync(
     path.join(rootDir, "supabase/functions/analyze-kakeibo/index.ts"),
     "utf8"
@@ -116,4 +116,99 @@ test("Edge Function 契約チェック: 3モード実装とOCR非破壊仕様の
   assert.match(fnCode, /mode === "finalize"/);
   assert.match(fnCode, /existingReport\?\.analysis_summary/);
   assert.match(fnCode, /existingReport\?\.next_month_goal/);
+  assert.match(fnCode, /回数指定払い/);
+  assert.match(fnCode, /isSummaryRow/);
 });
+
+test("実スクショ回帰(PayPayカード IMG_9031): 小計行の除外と9件=12,940円の検算", () => {
+  const paypayRaw = [
+    { date: "2026/9/30", card: "PayPayカード", merchant: "ソフトバンクM", amount: 8555, category: "固定費" },
+    { date: "2026/10/13", card: "PayPayクレジット", merchant: "ボヌール", amount: 670, category: "食費" },
+    { date: "2026/10/16", card: "PayPayクレジット", merchant: "リヨンセレブ", amount: 378, category: "食費" },
+    { date: "2026/10/19", card: "PayPayクレジット", merchant: "リヨンセレブ", amount: 799, category: "食費" },
+    { date: "2026/10/25", card: "PayPayクレジット", merchant: "Google（再計算）", amount: 178, category: "趣味" },
+    { date: "2026/10/26", card: "PayPayクレジット", merchant: "クレープマン89", amount: 720, category: "食費" },
+    { date: "2026/10/26", card: "PayPayクレジット", merchant: "PayPayほけん", amount: 140, category: "固定費" },
+    { date: "2026/10/28", card: "PayPayクレジット", merchant: "リヨンセレブ", amount: 620, category: "食費" },
+    { date: "2026/10/30", card: "PayPayクレジット", merchant: "クレープマン89", amount: 880, category: "食費" },
+    // 誤って小計行が抽出されても除外されること
+    { date: "", card: "PayPayカード", merchant: "回数指定払い小計", amount: 12940, category: "その他" },
+  ];
+  const res = logic.mergeCardItems({
+    existingItems: [],
+    newItems: paypayRaw,
+    cardHint: "auto",
+    append: false,
+    fallbackMonth: "2026-11",
+  });
+  assert.equal(res.cardItems.length, 9);
+  assert.equal(res.paypayTotal, 12940);
+});
+
+test("実スクショ回帰(楽天カード IMG_9043-9047): 日付なし明細・同店複数回・キャンセル(-2,127円)の検算", () => {
+  const rakutenPages = [
+    // IMG_9043 (8,099円: 先頭3件は日付なし)
+    [
+      { date: "", card: "楽天カード", merchant: "マイバスケット", amount: 128, category: "食費" },
+      { date: "", card: "楽天カード", merchant: "ローソン", amount: 173, category: "食費" },
+      { date: "", card: "楽天カード", merchant: "マクドナルドモバイルオーダー", amount: 650, category: "食費" },
+      { date: "2026/10/24", card: "楽天カード", merchant: "モバイルスイカ", amount: 1000, category: "交通費" },
+      { date: "2026/10/24", card: "楽天カード", merchant: "ファミリーマート", amount: 250, category: "食費" },
+      { date: "2026/10/24", card: "楽天カード", merchant: "Suicaチャージ（楽天ペイ）", amount: 5000, category: "交通費" },
+      { date: "2026/10/23", card: "楽天カード", merchant: "マクドナルドモバイルオーダー", amount: 650, category: "食費" },
+      { date: "2026/10/22", card: "楽天カード", merchant: "ローソン", amount: 248, category: "食費" },
+    ],
+    // IMG_9044 (22,825円)
+    [
+      { date: "2026/10/22", card: "楽天カード", merchant: "エキュートエディションユウラク", amount: 389, category: "食費" },
+      { date: "2026/10/21", card: "楽天カード", merchant: "ギンマサウメヤシキテン/NFC", amount: 825, category: "食費" },
+      { date: "2026/10/18", card: "楽天カード", merchant: "メンズダツモウシエ-ビーズ", amount: 13980, category: "美容" },
+      { date: "2026/10/18", card: "楽天カード", merchant: "シャトレーゼ", amount: 623, category: "食費" },
+      { date: "2026/10/16", card: "楽天カード", merchant: "ギンマサウメヤシキテン/NFC", amount: 825, category: "食費" },
+      { date: "2026/10/16", card: "楽天カード", merchant: "楽天証券投信積立0.5%~", amount: 6000, category: "投資" },
+      { date: "2026/10/15", card: "楽天カード", merchant: "セブン-イレブン", amount: 183, category: "食費" },
+    ],
+    // IMG_9045 (10,852円)
+    [
+      { date: "2026/10/14", card: "楽天カード", merchant: "クラシックカマタ", amount: 3900, category: "交際費" },
+      { date: "2026/10/14", card: "楽天カード", merchant: "バーガーキング", amount: 820, category: "食費" },
+      { date: "2026/10/14", card: "楽天カード", merchant: "ファミリーマート", amount: 258, category: "食費" },
+      { date: "2026/10/12", card: "楽天カード", merchant: "ニューデイズ キオスク", amount: 108, category: "食費" },
+      { date: "2026/10/11", card: "楽天カード", merchant: "Suicaチャージ（楽天ペイ）", amount: 5000, category: "交通費" },
+      { date: "2026/10/08", card: "楽天カード", merchant: "dアニメストア（月額）", amount: 660, category: "趣味" },
+      { date: "2026/10/07", card: "楽天カード", merchant: "マイバスケット", amount: 106, category: "食費" },
+    ],
+    // IMG_9046 (8,460円)
+    [
+      { date: "2026/10/07", card: "楽天カード", merchant: "グランデュオカマタ", amount: 230, category: "食費" },
+      { date: "2026/10/05", card: "楽天カード", merchant: "AMAZON.CO.JP", amount: 868, category: "日用品" },
+      { date: "2026/10/05", card: "楽天カード", merchant: "アーティスト・サイト", amount: 550, category: "趣味" },
+      { date: "2026/10/05", card: "楽天カード", merchant: "グランデュオカマタ", amount: 294, category: "食費" },
+      { date: "2026/10/02", card: "楽天カード", merchant: "ローソン", amount: 118, category: "食費" },
+      { date: "2026/10/01", card: "楽天カード", merchant: "AMZ*MTMEN.JP", amount: 1400, category: "日用品" },
+      { date: "2026/10/01", card: "楽天カード", merchant: "Suicaチャージ（楽天ペイ）", amount: 5000, category: "交通費" },
+    ],
+    // IMG_9047 (キャンセル -2,127円)
+    [
+      { date: "2026/11/23", card: "楽天カード", merchant: "GOOGLE PLAY JAPAN", amount: -2127, category: "趣味" },
+    ],
+  ];
+
+  let acc = [];
+  let lastRes = null;
+  rakutenPages.forEach((page, i) => {
+    lastRes = logic.mergeCardItems({
+      existingItems: acc,
+      newItems: page,
+      cardHint: "rakuten",
+      append: i > 0,
+      fallbackMonth: "2026-11",
+    });
+    acc = lastRes.cardItems;
+  });
+
+  // 29件 + キャンセル1件 = 30件、合計 50,236 - 2,127 = 48,109円
+  assert.equal(lastRes.cardItems.length, 30);
+  assert.equal(lastRes.rakutenTotal, 48109);
+});
+
