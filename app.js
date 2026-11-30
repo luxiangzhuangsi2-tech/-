@@ -11,6 +11,8 @@
     daily: "kakeibo_daily_records_v1",
     aiReports: "kakeibo_ai_reports_v1",
     events: "kakeibo_special_events_v1",
+    fixedMasters: "kakeibo_fixed_cost_masters_v1",
+    spotMemos: "kakeibo_spot_memos_v1",
     initFlag: "kakeibo_initialized_v1",
   };
 
@@ -27,7 +29,7 @@
     {
       month: "2026-11",
       income: { salary: 200000, transport: 6000, other: 0 },
-      expense: { household: 100000, scholarship: 25000, rakutenCard: 30000, paypayCard: 12000, spot: 0 },
+      expense: { household: 100000, scholarship: 25000, rakutenCard: 30000, paypayCard: 12000, spot: 0, spotMemo: "" },
       balances: { smbc: 50000, resona: 100000, rakuten: 42000, nisaPrincipal: 0, nisaBalance: 0 },
       memo: "サンプルデータ（後から実際の確定値に上書き可能）",
       updatedAt: new Date().toISOString(),
@@ -40,6 +42,7 @@
   let aiReports = [];
   let aiUsageLogs = [];
   let specialEvents = [];
+  let fixedCostMasters = [];
   let selectedAiImages = [];
   let aiChatMessages = [];
   let aiChatMonth = "";
@@ -117,6 +120,7 @@
     outRakuten: $("out-rakuten"),
     outPaypay: $("out-paypay"),
     outSpot: $("out-spot"),
+    outSpotMemo: $("out-spot-memo"),
     balSmbc: $("bal-smbc"),
     balResona: $("bal-resona"),
     balRakuten: $("bal-rakuten"),
@@ -164,7 +168,23 @@
     aiLogUsd: $("ai-log-usd"),
     aiUsageLogsTbody: $("ai-usage-logs-tbody"),
 
-    // 年払い予定・バックアップ
+    // 固定費マスタ・年払い予定・バックアップ
+    fixedMastersCount: $("fixed-masters-count"),
+    btnResetFixedMasters: $("btn-reset-fixed-masters"),
+    masterSumFixed: $("master-sum-fixed"),
+    masterSumCard: $("master-sum-card"),
+    masterSumMonthly: $("master-sum-monthly"),
+    masterSumAnnual: $("master-sum-annual"),
+    fixedMasterForm: $("fixed-master-form"),
+    fixedMasterEditId: $("fixed-master-edit-id"),
+    fixedMasterGroup: $("fixed-master-group"),
+    fixedMasterName: $("fixed-master-name"),
+    fixedMasterAmount: $("fixed-master-amount"),
+    fixedMasterPayment: $("fixed-master-payment"),
+    fixedMasterMemo: $("fixed-master-memo"),
+    btnFixedMasterSave: $("btn-fixed-master-save"),
+    btnFixedMasterCancel: $("btn-fixed-master-cancel"),
+    fixedMastersTbody: $("fixed-masters-tbody"),
     specialEventForm: $("special-event-form"),
     eventMonth: $("event-month"),
     eventTitle: $("event-title"),
@@ -270,28 +290,72 @@
   // ========================================================================
   // データ変換・読み書き（ローカル & Supabase）
   // ========================================================================
-  const dbRowToMonthly = (row) => ({
-    month: row.month,
-    income: { salary: row.salary ?? 0, transport: row.transport ?? 0, other: row.other_income ?? 0 },
-    expense: {
-      household: row.household ?? 0,
-      scholarship: row.scholarship ?? 0,
-      rakutenCard: row.rakuten_card ?? 0,
-      paypayCard: row.paypay_card ?? 0,
-      spot: row.spot_expense ?? 0,
-    },
-    balances: {
-      smbc: row.smbc_balance ?? 0,
-      resona: row.resona_balance ?? 0,
-      rakuten: row.rakuten_balance ?? 0,
-      nisaPrincipal: row.nisa_principal ?? 0,
-      nisaBalance: row.nisa_balance ?? 0,
-    },
+  const readLocalSpotMemos = () => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.spotMemos) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeLocalSpotMemo = (month, spotMemo) => {
+    const map = readLocalSpotMemos();
+    map[month] = spotMemo || "";
+    localStorage.setItem(STORAGE_KEYS.spotMemos, JSON.stringify(map));
+  };
+
+  const getDefaultFixedMasters = () => JSON.parse(JSON.stringify(window.KakeiboLogic.DEFAULT_FIXED_COST_MASTERS));
+
+  const dbRowToFixedMaster = (row) => ({
+    id: row.id,
+    categoryGroup: row.category_group || "基本生活費・固定費",
+    name: row.name || "",
+    budgetAmount: row.budget_amount ?? 0,
+    cycle: row.cycle || "毎月",
+    paymentMethod: row.payment_method || "",
     memo: row.memo || "",
-    updatedAt: row.updated_at || new Date().toISOString(),
+    sortOrder: row.sort_order ?? 0,
   });
 
-  const monthlyToDbRow = (rec, includeNisa = true) => {
+  const fixedMasterToDbRow = (m) => ({
+    user_id: currentUser.id,
+    category_group: m.categoryGroup || "基本生活費・固定費",
+    name: m.name || "",
+    budget_amount: toNonNegativeInt(m.budgetAmount),
+    cycle: m.categoryGroup === "別枠（スポット年払い）" ? "年1回" : (m.cycle || "毎月"),
+    payment_method: m.paymentMethod || "",
+    memo: m.memo || "",
+    sort_order: Number(m.sortOrder) || 0,
+    updated_at: new Date().toISOString(),
+  });
+
+  const dbRowToMonthly = (row) => {
+    const localSpotMemos = readLocalSpotMemos();
+    return {
+      month: row.month,
+      income: { salary: row.salary ?? 0, transport: row.transport ?? 0, other: row.other_income ?? 0 },
+      expense: {
+        household: row.household ?? 0,
+        scholarship: row.scholarship ?? 0,
+        rakutenCard: row.rakuten_card ?? 0,
+        paypayCard: row.paypay_card ?? 0,
+        spot: row.spot_expense ?? 0,
+        spotMemo: row.spot_memo !== undefined ? (row.spot_memo || "") : (localSpotMemos[row.month] || ""),
+      },
+      balances: {
+        smbc: row.smbc_balance ?? 0,
+        resona: row.resona_balance ?? 0,
+        rakuten: row.rakuten_balance ?? 0,
+        nisaPrincipal: row.nisa_principal ?? 0,
+        nisaBalance: row.nisa_balance ?? 0,
+      },
+      memo: row.memo || "",
+      updatedAt: row.updated_at || new Date().toISOString(),
+    };
+  };
+
+  const monthlyToDbRow = (rec, includeNisa = true, includeSpotMemo = true) => {
     const row = {
       user_id: currentUser.id,
       month: rec.month,
@@ -313,6 +377,9 @@
       row.nisa_principal = rec.balances.nisaPrincipal || 0;
       row.nisa_balance = rec.balances.nisaBalance || 0;
     }
+    if (includeSpotMemo) {
+      row.spot_memo = rec.expense.spotMemo || "";
+    }
     return row;
   };
 
@@ -329,6 +396,7 @@
     records.sort((a, b) => a.month.localeCompare(b.month));
     dailyRecords.sort((a, b) => b.date.localeCompare(a.date));
     specialEvents.sort((a, b) => a.target_month.localeCompare(b.target_month));
+    fixedCostMasters.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   };
 
   const loadLocalData = () => {
@@ -342,6 +410,7 @@
     };
     if (!localStorage.getItem(STORAGE_KEYS.initFlag) && !localStorage.getItem(STORAGE_KEYS.monthly)) {
       records = JSON.parse(JSON.stringify(SAMPLE_RECORDS));
+      fixedCostMasters = getDefaultFixedMasters();
       saveLocalData();
       return;
     }
@@ -349,6 +418,8 @@
     dailyRecords = readJson(STORAGE_KEYS.daily);
     aiReports = readJson(STORAGE_KEYS.aiReports);
     specialEvents = readJson(STORAGE_KEYS.events);
+    const savedMasters = readJson(STORAGE_KEYS.fixedMasters, null);
+    fixedCostMasters = savedMasters && savedMasters.length > 0 ? savedMasters : getDefaultFixedMasters();
     sortAllRecords();
   };
 
@@ -358,16 +429,18 @@
     localStorage.setItem(STORAGE_KEYS.daily, JSON.stringify(dailyRecords));
     localStorage.setItem(STORAGE_KEYS.aiReports, JSON.stringify(aiReports));
     localStorage.setItem(STORAGE_KEYS.events, JSON.stringify(specialEvents));
+    localStorage.setItem(STORAGE_KEYS.fixedMasters, JSON.stringify(fixedCostMasters));
     localStorage.setItem(STORAGE_KEYS.initFlag, "1");
   };
 
   const loadCloudData = async () => {
-    const [mRes, dRes, aiRes, logRes, evRes] = await Promise.all([
+    const [mRes, dRes, aiRes, logRes, evRes, fmRes] = await Promise.all([
       supabaseClient.from("monthly_records").select("*").order("month", { ascending: true }),
       supabaseClient.from("daily_records").select("*").order("date", { ascending: false }),
       supabaseClient.from("ai_reports").select("*").order("month", { ascending: false }),
       supabaseClient.from("ai_usage_logs").select("*").order("created_at", { ascending: false }).limit(50),
       supabaseClient.from("special_events").select("*").order("target_month", { ascending: true }),
+      supabaseClient.from("fixed_cost_masters").select("*").order("sort_order", { ascending: true }),
     ]);
 
     if (mRes.error) throw new Error(`月次データの取得に失敗: ${mRes.error.message}`);
@@ -378,6 +451,20 @@
     aiReports = aiRes.error ? [] : (aiRes.data || []);
     aiUsageLogs = logRes.error ? [] : (logRes.data || []);
     specialEvents = evRes.error ? JSON.parse(localStorage.getItem(STORAGE_KEYS.events) || "[]") : (evRes.data || []);
+
+    if (fmRes.error) {
+      const localMasters = JSON.parse(localStorage.getItem(STORAGE_KEYS.fixedMasters) || "[]");
+      fixedCostMasters = Array.isArray(localMasters) && localMasters.length > 0 ? localMasters : getDefaultFixedMasters();
+    } else if (!fmRes.data || fmRes.data.length === 0) {
+      const presets = getDefaultFixedMasters();
+      const { data: inserted, error: seedErr } = await supabaseClient
+        .from("fixed_cost_masters")
+        .insert(presets.map(fixedMasterToDbRow))
+        .select();
+      fixedCostMasters = !seedErr && Array.isArray(inserted) ? inserted.map(dbRowToFixedMaster) : presets;
+    } else {
+      fixedCostMasters = fmRes.data.map(dbRowToFixedMaster);
+    }
     sortAllRecords();
   };
 
@@ -842,6 +929,7 @@
     [el.inSalary, el.inTransport, el.inOther, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisaPrincipal, el.balNisa].forEach(
       (i) => (i.value = 0)
     );
+    el.outSpotMemo.value = "";
     el.inputMemo.value = "";
     el.formTitle.textContent = "月次確定データ入力";
     updateLiveSummary();
@@ -859,6 +947,7 @@
     el.outRakuten.value = rec.expense?.rakutenCard ?? 0;
     el.outPaypay.value = rec.expense?.paypayCard ?? 0;
     el.outSpot.value = rec.expense?.spot ?? 0;
+    el.outSpotMemo.value = rec.expense?.spotMemo || "";
     el.balSmbc.value = rec.balances?.smbc ?? 0;
     el.balResona.value = rec.balances?.resona ?? 0;
     el.balRakuten.value = rec.balances?.rakuten ?? 0;
@@ -889,7 +978,9 @@
         <td class="num ${t.balance >= 0 ? "surplus" : "deficit"}"><strong>${formatYen(t.balance, true)}</strong></td>
         <td class="num total-asset"><strong>${formatYen(t.totalAssets)}</strong></td>
       `;
-      appendCell(tr, rec.memo || "-", "memo-cell");
+      const spotLabel = rec.expense?.spot > 0 && rec.expense?.spotMemo ? `[スポット: ${rec.expense.spotMemo}]` : "";
+      const memoText = [spotLabel, rec.memo || ""].filter(Boolean).join(" ") || "-";
+      appendCell(tr, memoText, "memo-cell");
 
       const actTd = document.createElement("td");
       const wrap = document.createElement("div");
@@ -929,6 +1020,7 @@
         rakutenCard: toNonNegativeInt(el.outRakuten.value),
         paypayCard: toNonNegativeInt(el.outPaypay.value),
         spot: toNonNegativeInt(el.outSpot.value),
+        spotMemo: el.outSpotMemo.value.trim(),
       },
       balances: {
         smbc: toNonNegativeInt(el.balSmbc.value),
@@ -941,13 +1033,15 @@
       updatedAt: new Date().toISOString(),
     };
 
+    writeLocalSpotMemo(month, newRecord.expense.spotMemo);
+
     if (isCloudMode) {
-      let { error } = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, true), { onConflict: "user_id,month" });
-      if (error && error.message.includes("nisa_")) {
-        // supabase_v2_setup.sql 未実行時は基本カラムのみでフォールバック保存
-        const fallback = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, false), { onConflict: "user_id,month" });
+      let { error } = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, true, true), { onConflict: "user_id,month" });
+      if (error && (error.message.includes("spot_memo") || error.message.includes("nisa_"))) {
+        const includeNisa = !error.message.includes("nisa_");
+        const fallback = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, includeNisa, false), { onConflict: "user_id,month" });
         error = fallback.error;
-        if (!error) showToast("基本データを保存しました（NISA列は supabase_v2_setup.sql 実行後に反映されます）");
+        if (!error) showToast("基本データを保存しました（追加列は最新SQL実行後にDB同期されます）");
       }
       if (error) return alert(`保存に失敗しました: ${error.message}`);
     }
@@ -1319,7 +1413,7 @@
     const upcomingSpecialEvents = specialEvents
       .filter((ev) => ev.target_month >= month)
       .slice(0, 10)
-      .map((ev) => ({ month: ev.target_month, title: ev.title, amount: ev.amount }));
+      .map((ev) => ({ month: ev.target_month, title: ev.title, amount: ev.estimated_amount ?? ev.amount ?? 0 }));
 
     return {
       month,
@@ -1331,6 +1425,9 @@
         paypay: report?.paypay_total || 0,
       },
       cardItems: Array.isArray(report?.card_items) ? report.card_items : [],
+      fixedCostMasters,
+      fixedCostSummary: window.KakeiboLogic.summarizeFixedCostMasters(fixedCostMasters),
+      accountRules: window.KakeiboLogic.ACCOUNT_RULES,
       upcomingSpecialEvents,
     };
   };
@@ -1533,6 +1630,150 @@
   };
 
   // ========================================================================
+  // 固定費・予算マスタ（AI分析連携）
+  // ========================================================================
+  const resetFixedMasterForm = () => {
+    el.fixedMasterEditId.value = "";
+    el.fixedMasterGroup.value = "基本生活費・固定費";
+    el.fixedMasterName.value = "";
+    el.fixedMasterAmount.value = 0;
+    el.fixedMasterPayment.value = "";
+    el.fixedMasterMemo.value = "";
+    el.btnFixedMasterSave.textContent = "マスタを保存する";
+    el.btnFixedMasterCancel.hidden = true;
+  };
+
+  const renderFixedMasters = () => {
+    const summary = window.KakeiboLogic.summarizeFixedCostMasters(fixedCostMasters);
+    el.fixedMastersCount.textContent = `${fixedCostMasters.length}件`;
+    el.masterSumFixed.textContent = formatYen(summary.fixedBaseTotal);
+    el.masterSumCard.textContent = formatYen(summary.cardBudgetTotal);
+    el.masterSumMonthly.textContent = formatYen(summary.monthlyBaselineTotal);
+    el.masterSumAnnual.textContent = formatYen(summary.annualSpotTotal);
+
+    el.fixedMastersTbody.innerHTML = "";
+    if (fixedCostMasters.length === 0) {
+      el.fixedMastersTbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#64748b;">固定費マスタはまだありません</td></tr>`;
+      return;
+    }
+
+    fixedCostMasters.forEach((m) => {
+      const tr = document.createElement("tr");
+      appendCell(tr, m.categoryGroup || "-");
+      appendCell(tr, m.name || "-").innerHTML = `<strong>${m.name || "-"}</strong>`;
+      appendCell(tr, formatYen(toNonNegativeInt(m.budgetAmount)), "num expense");
+      appendCell(tr, m.paymentMethod || "-");
+      appendCell(tr, m.memo || "-", "memo-cell");
+
+      const actTd = document.createElement("td");
+      const wrap = document.createElement("div");
+      wrap.className = "action-btns";
+
+      const editBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-outline", textContent: "編集" });
+      editBtn.onclick = () => {
+        el.fixedMasterEditId.value = m.id;
+        el.fixedMasterGroup.value = m.categoryGroup || "基本生活費・固定費";
+        el.fixedMasterName.value = m.name || "";
+        el.fixedMasterAmount.value = toNonNegativeInt(m.budgetAmount);
+        el.fixedMasterPayment.value = m.paymentMethod || "";
+        el.fixedMasterMemo.value = m.memo || "";
+        el.btnFixedMasterSave.textContent = "変更を上書き保存";
+        el.btnFixedMasterCancel.hidden = false;
+        el.fixedMasterName.focus();
+      };
+
+      const delBtn = Object.assign(document.createElement("button"), { type: "button", className: "btn btn-sm btn-danger-outline", textContent: "削除" });
+      delBtn.onclick = async () => {
+        if (!confirm(`「${m.name}」を固定費マスタから削除しますか？`)) return;
+        if (isCloudMode && !String(m.id).startsWith("local-") && !String(m.id).startsWith("preset-")) {
+          await supabaseClient.from("fixed_cost_masters").delete().eq("id", m.id);
+        }
+        fixedCostMasters = fixedCostMasters.filter((x) => x.id !== m.id);
+        saveLocalData();
+        renderFixedMasters();
+        showToast("固定費マスタを削除しました");
+      };
+
+      wrap.append(editBtn, delBtn);
+      actTd.appendChild(wrap);
+      tr.appendChild(actTd);
+      el.fixedMastersTbody.appendChild(tr);
+    });
+  };
+
+  const handleFixedMasterSubmit = async (e) => {
+    e.preventDefault();
+    const editId = el.fixedMasterEditId.value;
+    const categoryGroup = el.fixedMasterGroup.value;
+    const name = el.fixedMasterName.value.trim();
+    const budgetAmount = toNonNegativeInt(el.fixedMasterAmount.value);
+    const paymentMethod = el.fixedMasterPayment.value.trim();
+    const memo = el.fixedMasterMemo.value.trim();
+    const cycle = categoryGroup === "別枠（スポット年払い）" ? "年1回" : "毎月";
+    if (!name) return;
+
+    const existing = editId ? fixedCostMasters.find((x) => x.id === editId) : null;
+    const sortOrder = existing ? existing.sortOrder : fixedCostMasters.length + 1;
+    let savedItem = {
+      id: editId || generateId(),
+      categoryGroup,
+      name,
+      budgetAmount,
+      cycle,
+      paymentMethod,
+      memo,
+      sortOrder,
+    };
+
+    if (isCloudMode) {
+      const dbRow = fixedMasterToDbRow(savedItem);
+      if (editId && !String(editId).startsWith("local-") && !String(editId).startsWith("preset-")) {
+        const { data, error } = await supabaseClient
+          .from("fixed_cost_masters")
+          .update(dbRow)
+          .eq("id", editId)
+          .select()
+          .single();
+        if (!error && data) savedItem = dbRowToFixedMaster(data);
+      } else {
+        const { data, error } = await supabaseClient
+          .from("fixed_cost_masters")
+          .insert(dbRow)
+          .select()
+          .single();
+        if (!error && data) savedItem = dbRowToFixedMaster(data);
+      }
+    }
+
+    const idx = fixedCostMasters.findIndex((x) => x.id === editId);
+    if (idx >= 0) fixedCostMasters[idx] = savedItem;
+    else fixedCostMasters.push(savedItem);
+    saveLocalData();
+    resetFixedMasterForm();
+    renderFixedMasters();
+    showToast(editId ? "固定費マスタを更新しました" : "固定費マスタを追加しました");
+  };
+
+  const handleResetFixedMasters = async () => {
+    if (!confirm("固定費マスタを初期ルール（9項目）に復元しますか？")) return;
+    const presets = getDefaultFixedMasters();
+    if (isCloudMode) {
+      await supabaseClient.from("fixed_cost_masters").delete().eq("user_id", currentUser.id);
+      const { data, error } = await supabaseClient
+        .from("fixed_cost_masters")
+        .insert(presets.map(fixedMasterToDbRow))
+        .select();
+      fixedCostMasters = !error && Array.isArray(data) ? data.map(dbRowToFixedMaster) : presets;
+    } else {
+      fixedCostMasters = presets;
+    }
+    saveLocalData();
+    resetFixedMasterForm();
+    renderFixedMasters();
+    showToast("固定費マスタを初期ルールに復元しました");
+  };
+
+  // ========================================================================
   // バックアップ・復元・認証・初期化
   // ========================================================================
   const renderAll = () => {
@@ -1540,11 +1781,12 @@
     renderDailySection();
     renderMonthlyList();
     renderAiSection();
+    renderFixedMasters();
     renderSpecialEvents();
   };
 
   const handleExportJson = () => {
-    const payload = { app: "kakeibo-app", version: 3, exportedAt: new Date().toISOString(), records, dailyRecords, aiReports, specialEvents };
+    const payload = { app: "kakeibo-app", version: 4, exportedAt: new Date().toISOString(), records, dailyRecords, aiReports, specialEvents, fixedCostMasters };
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: `kakeibo-backup-${getTodayString().replace(/-/g, "")}.json` });
     document.body.appendChild(a);
@@ -1572,7 +1814,7 @@
           await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
           await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
           if (importedMonthly.length) {
-            const { error } = await supabaseClient.from("monthly_records").insert(importedMonthly.map((r) => monthlyToDbRow(r, true)));
+            const { error } = await supabaseClient.from("monthly_records").insert(importedMonthly.map((r) => monthlyToDbRow(r, true, true)));
             if (error) throw new Error(error.message);
           }
           if (importedDaily.length) {
@@ -1592,6 +1834,7 @@
           records = importedMonthly;
           dailyRecords = importedDaily.map((d) => ({ ...d, id: d.id || generateId() }));
           if (Array.isArray(parsed.specialEvents)) specialEvents = parsed.specialEvents;
+          if (Array.isArray(parsed.fixedCostMasters)) fixedCostMasters = parsed.fixedCostMasters;
           saveLocalData();
         }
         renderAll();
@@ -1611,7 +1854,7 @@
     if (isCloudMode) {
       await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
       await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
-      const { error } = await supabaseClient.from("monthly_records").insert(sample.map((r) => monthlyToDbRow(r, false)));
+      const { error } = await supabaseClient.from("monthly_records").insert(sample.map((r) => monthlyToDbRow(r, false, false)));
       if (error) return alert(`リセットに失敗しました: ${error.message}`);
       await loadCloudData();
     } else {
@@ -1675,6 +1918,9 @@
     el.btnResetForm.addEventListener("click", resetForm);
     el.dailyForm.addEventListener("submit", handleDailySubmit);
     el.btnDailyReset.addEventListener("click", resetDailyForm);
+    el.fixedMasterForm.addEventListener("submit", handleFixedMasterSubmit);
+    el.btnFixedMasterCancel.addEventListener("click", resetFixedMasterForm);
+    el.btnResetFixedMasters.addEventListener("click", handleResetFixedMasters);
     el.specialEventForm.addEventListener("submit", handleSpecialEventSubmit);
 
     el.btnAiSelectImages.addEventListener("click", () => el.aiImageInput.click());

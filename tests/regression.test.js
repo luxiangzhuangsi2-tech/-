@@ -212,3 +212,25 @@ test("実スクショ回帰(楽天カード IMG_9043-9047): 日付なし明細�
   assert.equal(lastRes.rakutenTotal, 48109);
 });
 
+test("固定費マスタ初期値検算: 基本固定費129,865円・カード通常枠42,000円・月額計171,865円・年払い14,500円", () => {
+  const masters = logic.DEFAULT_FIXED_COST_MASTERS;
+  assert.equal(masters.length, 9);
+  const sum = logic.summarizeFixedCostMasters(masters);
+  assert.equal(sum.fixedBaseTotal, 129865);
+  assert.equal(sum.cardBudgetTotal, 42000);
+  assert.equal(sum.monthlyBaselineTotal, 171865);
+  assert.equal(sum.annualSpotTotal, 14500);
+});
+
+test("AI分析コンテキスト連携チェック: fixedCostMasters・accountRules・spotMemo が連携されていること", () => {
+  const appJs = fs.readFileSync(path.join(rootDir, "app.js"), "utf8");
+  const fnCode = fs.readFileSync(path.join(rootDir, "supabase/functions/analyze-kakeibo/index.ts"), "utf8");
+  assert.match(appJs, /fixedCostMasters/);
+  assert.match(appJs, /fixedCostSummary/);
+  assert.match(appJs, /accountRules/);
+  assert.match(appJs, /outSpotMemo/);
+  assert.match(fnCode, /fixedCostMasters/);
+  assert.match(fnCode, /spotMemo/);
+});
+
+

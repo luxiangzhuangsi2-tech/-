@@ -378,6 +378,10 @@
                     <label for="out-spot">スポット年払い・その他</label>
                     <input type="number" id="out-spot" min="0" step="1" value="0">
                   </div>
+                  <div class="form-group">
+                    <label for="out-spot-memo">スポット払いの内容</label>
+                    <input type="text" id="out-spot-memo" placeholder="例: Google AIプロ年額 / 冠婚葬祭など">
+                  </div>
                 </div>
               </fieldset>
 
@@ -627,9 +631,89 @@
       </section>
 
       <!-- ==========================================
-           タブ5: ルール確認・年払い予定・バックアップ
+           タブ5: ルール確認・固定費マスタ・年払い予定・バックアップ
            ========================================== -->
       <section id="tab-rules" class="tab-content">
+        <!-- 固定費・予算マスタ -->
+        <div class="card">
+          <div class="card-header">
+            <h2>📋 固定費・予算マスタ（AI分析連携）</h2>
+            <div class="header-actions-inline">
+              <span class="record-count" id="fixed-masters-count">0件</span>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-reset-fixed-masters">初期ルールを復元</button>
+            </div>
+          </div>
+          <p class="help-text" style="margin-bottom: 12px;">
+            ここで登録した固定費・カード通常枠・別枠年払いは、ペンしろうのAI分析や振り返りチャットに自動で連携されます。
+          </p>
+          <div class="live-summary-box" style="margin-top: 0; margin-bottom: 14px;">
+            <div class="live-item">
+              <span>基本生活費・固定費計</span>
+              <strong id="master-sum-fixed" class="expense">¥0</strong>
+            </div>
+            <div class="live-item">
+              <span>カード通常枠計</span>
+              <strong id="master-sum-card" class="expense">¥0</strong>
+            </div>
+            <div class="live-item">
+              <span>月額基準計</span>
+              <strong id="master-sum-monthly" class="expense">¥0</strong>
+            </div>
+            <div class="live-item">
+              <span>別枠（スポット年払い）</span>
+              <strong id="master-sum-annual" class="total-asset">¥0</strong>
+            </div>
+          </div>
+          <form id="fixed-master-form" style="margin-bottom: 16px;">
+            <input type="hidden" id="fixed-master-edit-id" value="">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="fixed-master-group">区分 <span class="required">*</span></label>
+                <select id="fixed-master-group" style="padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.95rem; background: #fff;">
+                  <option value="基本生活費・固定費">基本生活費・固定費</option>
+                  <option value="カード通常枠">カード通常枠</option>
+                  <option value="別枠（スポット年払い）">別枠（スポット年払い）</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="fixed-master-name">項目名 <span class="required">*</span></label>
+                <input type="text" id="fixed-master-name" required placeholder="例: 奨学金（27日引落）">
+              </div>
+              <div class="form-group">
+                <label for="fixed-master-amount">基準金額（円） <span class="required">*</span></label>
+                <input type="number" id="fixed-master-amount" min="0" step="1" value="0" required>
+              </div>
+              <div class="form-group">
+                <label for="fixed-master-payment">支払元・口座</label>
+                <input type="text" id="fixed-master-payment" placeholder="例: 三井住友銀行 / 楽天カード">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="fixed-master-memo">備考（実績差・更新日メモなど）</label>
+              <input type="text" id="fixed-master-memo" placeholder="例: 予定枠26,000円（11月実績 25,559円）">
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-sm" id="btn-fixed-master-save">マスタを保存する</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-fixed-master-cancel" hidden>編集キャンセル</button>
+            </div>
+          </form>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>区分</th>
+                  <th>項目名</th>
+                  <th class="num">基準金額</th>
+                  <th>支払元</th>
+                  <th>備考</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="fixed-masters-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- 年払い・特別支出の予定メモ -->
         <div class="card">
           <div class="card-header">
@@ -685,22 +769,24 @@
               <h3>2. 想定手取り・基準予算</h3>
               <ul>
                 <li>想定手取り基準：<strong>170,000円</strong></li>
-                <li>基準支出合計：<strong>171,865円</strong>（基本生活費・固定費計 129,865円 ＋ カード通常枠 42,000円）</li>
+                <li>基本生活費・固定費：<strong>129,865円〜</strong>（家計10万＋奨学金予定枠2.6万＋携帯旧予算3,865円）</li>
+                <li>カード通常枠：<strong>42,000円</strong>（脱毛1.4万・昼食1万・自由費8,100円・NISA6,000円・美容院3,900円）</li>
+                <li>別枠（スポット年払い）：Google AIプロ 年額14,500円（※来年29,000円自動更新のため10/20見直し）</li>
               </ul>
 
-              <h3>3. 3口座の役割</h3>
+              <h3>3. 3口座の役割分担と資金移動ルール</h3>
               <div class="account-roles">
                 <div class="role-box">
-                  <strong>① 三井住友銀行</strong>
-                  <p>給与受取・固定費引落・住民税用予備費</p>
+                  <strong>① 三井住友銀行（メイン＆予備費プール）</strong>
+                  <p>給与受取・家計10万出金・奨学金引落。枠超過や不足は残業代（足りなければ3ヶ月毎の手当4.5万円）から楽天銀行へ補填。残った黒字は来年6月からの住民税用予備費として残す。</p>
                 </div>
                 <div class="role-box">
-                  <strong>② りそな銀行</strong>
-                  <p>立替交通費の入金 ＋ 三井住友からの振替で毎月 +10,000円積立</p>
+                  <strong>② りそな銀行（毎月1万円貯蓄）</strong>
+                  <p>立替交通費（通常6,000円前後）を受け取り、足りない差額を三井住友銀行から振り替えて毎月合計10,000円を必ず積立。</p>
                 </div>
                 <div class="role-box">
-                  <strong>③ 楽天銀行</strong>
-                  <p>翌月27日カード引落用プール</p>
+                  <strong>③ 楽天銀行（カード引落専用）</strong>
+                  <p>毎月27日のカード引落（基本42,000円＋携帯代＋補填分）に備えて資金を隔離。</p>
                 </div>
               </div>
             </div>
@@ -745,7 +831,7 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="kakeibo-logic.js?v=20261130-2"></script>
-  <script src="app.js?v=20261130-2"></script>
+  <script src="kakeibo-logic.js?v=20261130-3"></script>
+  <script src="app.js?v=20261130-3"></script>
 </body>
 </html>

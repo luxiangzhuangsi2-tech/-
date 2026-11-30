@@ -142,6 +142,141 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   };
 
+  const DEFAULT_FIXED_COST_MASTERS = [
+    {
+      id: "preset-household",
+      categoryGroup: "基本生活費・固定費",
+      name: "家計（月初に出金）",
+      budgetAmount: 100000,
+      cycle: "毎月",
+      paymentMethod: "三井住友銀行",
+      memo: "月初に出金・当月分の支出としてカウント",
+      sortOrder: 1,
+    },
+    {
+      id: "preset-scholarship",
+      categoryGroup: "基本生活費・固定費",
+      name: "奨学金（27日引落）",
+      budgetAmount: 26000,
+      cycle: "毎月",
+      paymentMethod: "三井住友銀行",
+      memo: "予定枠26,000円（11月実績 25,559円）",
+      sortOrder: 2,
+    },
+    {
+      id: "preset-mobile",
+      categoryGroup: "基本生活費・固定費",
+      name: "携帯電話",
+      budgetAmount: 3865,
+      cycle: "毎月",
+      paymentMethod: "PayPayカード（楽天銀行引落）",
+      memo: "旧予算ベース ※実際の請求額に合わせて調整",
+      sortOrder: 3,
+    },
+    {
+      id: "preset-hair-removal",
+      categoryGroup: "カード通常枠",
+      name: "脱毛",
+      budgetAmount: 14000,
+      cycle: "毎月",
+      paymentMethod: "楽天カード",
+      memo: "カード通常枠42,000円の内訳",
+      sortOrder: 4,
+    },
+    {
+      id: "preset-lunch",
+      categoryGroup: "カード通常枠",
+      name: "昼食代",
+      budgetAmount: 10000,
+      cycle: "毎月",
+      paymentMethod: "カード通常枠",
+      memo: "カード通常枠42,000円の内訳",
+      sortOrder: 5,
+    },
+    {
+      id: "preset-free",
+      categoryGroup: "カード通常枠",
+      name: "自由費（コンビニ・外食・交際費など）",
+      budgetAmount: 8100,
+      cycle: "毎月",
+      paymentMethod: "カード通常枠",
+      memo: "カード通常枠42,000円の内訳",
+      sortOrder: 6,
+    },
+    {
+      id: "preset-nisa",
+      categoryGroup: "カード通常枠",
+      name: "つみたてNISA（楽天証券）",
+      budgetAmount: 6000,
+      cycle: "毎月",
+      paymentMethod: "楽天カード",
+      memo: "カード通常枠42,000円の内訳",
+      sortOrder: 7,
+    },
+    {
+      id: "preset-salon",
+      categoryGroup: "カード通常枠",
+      name: "美容院",
+      budgetAmount: 3900,
+      cycle: "毎月",
+      paymentMethod: "楽天カード",
+      memo: "カード通常枠42,000円の内訳",
+      sortOrder: 8,
+    },
+    {
+      id: "preset-google-ai",
+      categoryGroup: "別枠（スポット年払い）",
+      name: "Google AIプロ（年額）",
+      budgetAmount: 14500,
+      cycle: "年1回",
+      paymentMethod: "スポット年払い",
+      memo: "毎月の予算計算からは除外。来年は年額29,000円へ自動更新のため10月20日19時に継続見直し通知を設定済",
+      sortOrder: 9,
+    },
+  ];
+
+  const ACCOUNT_RULES = {
+    incomeBaseline: 170000,
+    cutoffRule: "口座から実際にお金が動いた日（25日給料・27日引落）をその月の確定収支とする。月初に出金する家計10万円は当月分の支出としてカウント。",
+    accounts: [
+      {
+        bank: "三井住友銀行",
+        role: "メイン・給料受取＆予備費プール",
+        detail: "給与（25日頃）受取、家計10万円出金、奨学金引落。カード枠超過分や17万円基準不足分は残業代（足りなければ3ヶ月ごとの手当4.5万円）から楽天銀行へ補填。残った黒字は来年6月からの住民税用予備費として残す。",
+      },
+      {
+        bank: "りそな銀行",
+        role: "毎月1万円の貯蓄口座",
+        detail: "会社からの立替交通費（通常6,000円前後）を受け取り、足りない差額を三井住友銀行から振り替えて毎月合計10,000円を必ず積み立てる。",
+      },
+      {
+        bank: "楽天銀行",
+        role: "カード引き落とし専用口座",
+        detail: "毎月27日のカード引き落とし（基本42,000円＋携帯代＋補填分）に備えて資金を隔離しておく。",
+      },
+    ],
+  };
+
+  const summarizeFixedCostMasters = (masters) => {
+    const list = Array.isArray(masters) ? masters : [];
+    let fixedBaseTotal = 0;
+    let cardBudgetTotal = 0;
+    let annualSpotTotal = 0;
+    for (const m of list) {
+      const amt = toSignedInt(m?.budgetAmount ?? m?.budget_amount);
+      const group = String(m?.categoryGroup ?? m?.category_group ?? "");
+      if (group === "カード通常枠") cardBudgetTotal += amt;
+      else if (group.includes("別枠") || m?.cycle === "年1回") annualSpotTotal += amt;
+      else fixedBaseTotal += amt;
+    }
+    return {
+      fixedBaseTotal,
+      cardBudgetTotal,
+      monthlyBaselineTotal: fixedBaseTotal + cardBudgetTotal,
+      annualSpotTotal,
+    };
+  };
+
   return {
     toSignedInt,
     normalizeCardName,
@@ -152,5 +287,8 @@
     calcCardTotals,
     mergeCardItems,
     getPrevMonthString,
+    DEFAULT_FIXED_COST_MASTERS,
+    ACCOUNT_RULES,
+    summarizeFixedCostMasters,
   };
 });
