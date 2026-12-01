@@ -233,4 +233,32 @@ test("AI分析コンテキスト連携チェック: fixedCostMasters・accountRu
   assert.match(fnCode, /spotMemo/);
 });
 
+test("固定費マスタ→月次入力コピー: 初期マスタが家計・奨学金・楽天カード・PayPayカードへ正しく振り分けられること", () => {
+  const mapped = logic.mapFixedCostMastersToMonthlyExpense(logic.DEFAULT_FIXED_COST_MASTERS);
+  assert.equal(mapped.household, 100000);
+  assert.equal(mapped.scholarship, 26000);
+  assert.equal(mapped.rakutenCard, 42000);
+  assert.equal(mapped.paypayCard, 3865);
+  assert.equal(mapped.spot, 0);
+  assert.equal(mapped.total, 171865);
+  assert.equal(mapped.copiedCount, 8);
+  assert.equal(mapped.skippedAnnualCount, 1);
+});
+
+test("固定費マスタ→月次入力コピー: カスタム月額固定費はその他欄＋メモに反映され、年払いは除外されること", () => {
+  const mapped = logic.mapFixedCostMastersToMonthlyExpense([
+    { categoryGroup: "基本生活費・固定費", name: "家計", budgetAmount: 100000, cycle: "毎月", paymentMethod: "三井住友銀行" },
+    { categoryGroup: "基本生活費・固定費", name: "ジム会費", budgetAmount: 7700, cycle: "毎月", paymentMethod: "口座振替" },
+    { categoryGroup: "カード通常枠", name: "サブスク", budgetAmount: 1200, cycle: "毎月", paymentMethod: "PayPayカード" },
+    { categoryGroup: "別枠（スポット年払い）", name: "年額ソフト", budgetAmount: 15000, cycle: "年1回", paymentMethod: "スポット年払い" },
+  ]);
+  assert.equal(mapped.household, 100000);
+  assert.equal(mapped.paypayCard, 1200);
+  assert.equal(mapped.spot, 7700);
+  assert.equal(mapped.spotMemo, "ジム会費");
+  assert.equal(mapped.total, 108900);
+  assert.equal(mapped.skippedAnnualCount, 1);
+});
+
+
 

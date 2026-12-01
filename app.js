@@ -110,6 +110,7 @@
     recordCount: $("record-count"),
     form: $("monthly-form"),
     formTitle: $("form-title"),
+    btnCopyFixedMasters: $("btn-copy-fixed-masters"),
     btnResetForm: $("btn-reset-form"),
     inputMonth: $("input-month"),
     inSalary: $("in-salary"),
@@ -933,6 +934,47 @@
     el.inputMemo.value = "";
     el.formTitle.textContent = "月次確定データ入力";
     updateLiveSummary();
+  };
+
+  const copyFixedMastersToForm = () => {
+    const masters = fixedCostMasters.length > 0 ? fixedCostMasters : window.KakeiboLogic.DEFAULT_FIXED_COST_MASTERS;
+    const mapped = window.KakeiboLogic.mapFixedCostMastersToMonthlyExpense(masters);
+    if (mapped.copiedCount === 0) {
+      return showToast("コピー対象の月額固定費マスタがありません");
+    }
+
+    const hasExistingExpense =
+      toNonNegativeInt(el.outScholarship.value) > 0 ||
+      toNonNegativeInt(el.outRakuten.value) > 0 ||
+      toNonNegativeInt(el.outPaypay.value) > 0 ||
+      toNonNegativeInt(el.outSpot.value) > 0 ||
+      (toNonNegativeInt(el.outHousehold.value) > 0 && toNonNegativeInt(el.outHousehold.value) !== BUDGET.householdCash);
+
+    if (hasExistingExpense) {
+      const previewParts = [
+        `家計: ${formatYen(mapped.household)}`,
+        `奨学金: ${formatYen(mapped.scholarship)}`,
+        `楽天カード: ${formatYen(mapped.rakutenCard)}`,
+        `PayPayカード: ${formatYen(mapped.paypayCard)}`,
+      ];
+      if (mapped.spot > 0) previewParts.push(`その他: ${formatYen(mapped.spot)}`);
+      if (!confirm(`現在の支出欄を固定費マスタの基準額で上書きしますか？\n（${previewParts.join(" / ")}）\n※別枠（年払い）は除外されます。`)) {
+        return;
+      }
+    }
+
+    el.outHousehold.value = mapped.household;
+    el.outScholarship.value = mapped.scholarship;
+    el.outRakuten.value = mapped.rakutenCard;
+    el.outPaypay.value = mapped.paypayCard;
+    if (mapped.spot > 0) {
+      el.outSpot.value = mapped.spot;
+      if (mapped.spotMemo) el.outSpotMemo.value = mapped.spotMemo;
+    } else if (hasExistingExpense) {
+      el.outSpot.value = 0;
+    }
+    updateLiveSummary();
+    showToast(`固定費マスタ（${mapped.copiedCount}項目）を支出へコピーしました（合計 ${formatYen(mapped.total)}）`);
   };
 
   const editRecord = (month) => {
@@ -1915,6 +1957,7 @@
     );
 
     el.form.addEventListener("submit", handleFormSubmit);
+    el.btnCopyFixedMasters.addEventListener("click", copyFixedMastersToForm);
     el.btnResetForm.addEventListener("click", resetForm);
     el.dailyForm.addEventListener("submit", handleDailySubmit);
     el.btnDailyReset.addEventListener("click", resetDailyForm);

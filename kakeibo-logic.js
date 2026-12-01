@@ -277,6 +277,57 @@
     };
   };
 
+  const mapFixedCostMastersToMonthlyExpense = (masters) => {
+    const list = Array.isArray(masters) ? masters : [];
+    const result = {
+      household: 0,
+      scholarship: 0,
+      rakutenCard: 0,
+      paypayCard: 0,
+      spot: 0,
+      spotMemoItems: [],
+      copiedCount: 0,
+      skippedAnnualCount: 0,
+    };
+
+    for (const m of list) {
+      const amt = Math.max(0, toSignedInt(m?.budgetAmount ?? m?.budget_amount));
+      const group = String(m?.categoryGroup ?? m?.category_group ?? "");
+      const cycle = String(m?.cycle ?? "");
+      if (group.includes("別枠") || cycle === "年1回") {
+        result.skippedAnnualCount += 1;
+        continue;
+      }
+      if (amt <= 0) continue;
+
+      const name = String(m?.name ?? "");
+      const payment = String(m?.paymentMethod ?? m?.payment_method ?? "");
+      const paymentLower = payment.toLowerCase();
+
+      if (name.includes("家計")) {
+        result.household += amt;
+      } else if (name.includes("奨学金")) {
+        result.scholarship += amt;
+      } else if (paymentLower.includes("paypay") || payment.includes("ペイペイ")) {
+        result.paypayCard += amt;
+      } else if (payment.includes("楽天カード") || (payment.includes("楽天") && !payment.includes("楽天銀行"))) {
+        result.rakutenCard += amt;
+      } else if (group === "カード通常枠") {
+        result.rakutenCard += amt;
+      } else {
+        result.spot += amt;
+        if (name) result.spotMemoItems.push(name);
+      }
+      result.copiedCount += 1;
+    }
+
+    return {
+      ...result,
+      spotMemo: result.spotMemoItems.join(" / "),
+      total: result.household + result.scholarship + result.rakutenCard + result.paypayCard + result.spot,
+    };
+  };
+
   return {
     toSignedInt,
     normalizeCardName,
@@ -290,5 +341,6 @@
     DEFAULT_FIXED_COST_MASTERS,
     ACCOUNT_RULES,
     summarizeFixedCostMasters,
+    mapFixedCostMastersToMonthlyExpense,
   };
 });
