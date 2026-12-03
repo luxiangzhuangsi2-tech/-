@@ -328,6 +328,66 @@
     };
   };
 
+  const resolveMonthlyUpsertFallback = (errorMessage, current = { includeNisa: true, includeSpotMemo: true }) => {
+    const msg = String(errorMessage || "").toLowerCase();
+    const includeNisa = current?.includeNisa !== false;
+    const includeSpotMemo = current?.includeSpotMemo !== false;
+
+    const missingNisa = includeNisa && (msg.includes("nisa_principal") || msg.includes("nisa_balance") || msg.includes("nisa_"));
+    const missingSpotMemo = includeSpotMemo && msg.includes("spot_memo");
+
+    if (!missingNisa && !missingSpotMemo) {
+      return { shouldRetry: false, includeNisa, includeSpotMemo };
+    }
+    return {
+      shouldRetry: true,
+      includeNisa: missingNisa ? false : includeNisa,
+      includeSpotMemo: missingSpotMemo ? false : includeSpotMemo,
+    };
+  };
+
+  const mergeMonthlyNisaFromRow = (row, localEntry) => {
+    const hasDbNisaPrincipal = Boolean(row) && Object.prototype.hasOwnProperty.call(row, "nisa_principal");
+    const hasDbNisaBalance = Boolean(row) && Object.prototype.hasOwnProperty.call(row, "nisa_balance");
+    const dbHasNisaColumns = hasDbNisaPrincipal && hasDbNisaBalance;
+
+    const localPrincipal = Math.max(0, toSignedInt(localEntry?.nisaPrincipal));
+    const localBalance = Math.max(0, toSignedInt(localEntry?.nisaBalance));
+
+    if (!dbHasNisaColumns) {
+      return {
+        nisaPrincipal: hasDbNisaPrincipal ? Math.max(0, toSignedInt(row.nisa_principal)) : localPrincipal,
+        nisaBalance: hasDbNisaBalance ? Math.max(0, toSignedInt(row.nisa_balance)) : localBalance,
+        dbHasNisaColumns: false,
+        needsBackfill: false,
+      };
+    }
+
+    const dbPrincipal = Math.max(0, toSignedInt(row.nisa_principal));
+    const dbBalance = Math.max(0, toSignedInt(row.nisa_balance));
+    const canBackfill =
+      dbPrincipal === 0 &&
+      dbBalance === 0 &&
+      Boolean(localEntry?.pendingSync) &&
+      (localPrincipal > 0 || localBalance > 0);
+
+    if (canBackfill) {
+      return {
+        nisaPrincipal: localPrincipal,
+        nisaBalance: localBalance,
+        dbHasNisaColumns: true,
+        needsBackfill: true,
+      };
+    }
+
+    return {
+      nisaPrincipal: dbPrincipal,
+      nisaBalance: dbBalance,
+      dbHasNisaColumns: true,
+      needsBackfill: false,
+    };
+  };
+
   return {
     toSignedInt,
     normalizeCardName,
@@ -342,5 +402,7 @@
     ACCOUNT_RULES,
     summarizeFixedCostMasters,
     mapFixedCostMastersToMonthlyExpense,
+    resolveMonthlyUpsertFallback,
+    mergeMonthlyNisaFromRow,
   };
 });

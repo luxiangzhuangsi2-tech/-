@@ -335,7 +335,7 @@
                   <strong id="live-balance">¥0</strong>
                 </div>
                 <div class="live-item">
-                  <span>月末総資産（3口座）</span>
+                  <span>月末総資産（銀行＋NISA）</span>
                   <strong id="live-assets" class="total-asset">¥0</strong>
                 </div>
               </div>
@@ -412,6 +412,9 @@
                     <input type="number" id="bal-nisa" min="0" step="1" value="0">
                   </div>
                 </div>
+                <p class="help-text" id="nisa-sync-notice" hidden style="margin-top:8px;color:#b45309;">
+                  ⚠️ Supabase の <code>monthly_records</code> に NISA 列が未作成のため、入力した NISA はこのブラウザ内に一時保存されています。他端末にも同期するには Supabase の SQL Editor で <code>supabase_v2_setup.sql</code> を実行してください。
+                </p>
               </fieldset>
 
               <div class="form-group">
@@ -438,7 +441,7 @@
                     <th class="num">確定収入</th>
                     <th class="num">確定支出</th>
                     <th class="num">確定収支</th>
-                    <th class="num">総資産（3口座）</th>
+                    <th class="num">総資産（銀行＋NISA）</th>
                     <th>メモ</th>
                     <th>操作</th>
                   </tr>

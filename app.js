@@ -13,6 +13,7 @@
     events: "kakeibo_special_events_v1",
     fixedMasters: "kakeibo_fixed_cost_masters_v1",
     spotMemos: "kakeibo_spot_memos_v1",
+    nisaBalances: "kakeibo_nisa_balances_v1",
     initFlag: "kakeibo_initialized_v1",
   };
 
@@ -53,6 +54,7 @@
   let supabaseClient = null;
   let currentUser = null;
   let isCloudMode = false;
+  let dbMissingNisaColumns = false;
 
   const $ = (id) => document.getElementById(id);
   const el = {
@@ -127,6 +129,7 @@
     balRakuten: $("bal-rakuten"),
     balNisaPrincipal: $("bal-nisa-principal"),
     balNisa: $("bal-nisa"),
+    nisaSyncNotice: $("nisa-sync-notice"),
     inputMemo: $("input-memo"),
     liveIncome: $("live-income"),
     liveExpense: $("live-expense"),
@@ -306,6 +309,31 @@
     localStorage.setItem(STORAGE_KEYS.spotMemos, JSON.stringify(map));
   };
 
+  const readLocalNisaBalances = () => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.nisaBalances) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeLocalNisaBalance = (month, nisaPrincipal, nisaBalance, pendingSync = false) => {
+    const map = readLocalNisaBalances();
+    map[month] = {
+      nisaPrincipal: toNonNegativeInt(nisaPrincipal),
+      nisaBalance: toNonNegativeInt(nisaBalance),
+      pendingSync: Boolean(pendingSync),
+    };
+    localStorage.setItem(STORAGE_KEYS.nisaBalances, JSON.stringify(map));
+  };
+
+  const updateNisaSyncNotice = () => {
+    if (el.nisaSyncNotice) {
+      el.nisaSyncNotice.hidden = !(isCloudMode && dbMissingNisaColumns);
+    }
+  };
+
   const getDefaultFixedMasters = () => JSON.parse(JSON.stringify(window.KakeiboLogic.DEFAULT_FIXED_COST_MASTERS));
 
   const dbRowToFixedMaster = (row) => ({
@@ -333,6 +361,8 @@
 
   const dbRowToMonthly = (row) => {
     const localSpotMemos = readLocalSpotMemos();
+    const localNisaMap = readLocalNisaBalances();
+    const nisaMerged = window.KakeiboLogic.mergeMonthlyNisaFromRow(row, localNisaMap[row.month]);
     return {
       month: row.month,
       income: { salary: row.salary ?? 0, transport: row.transport ?? 0, other: row.other_income ?? 0 },
@@ -348,8 +378,8 @@
         smbc: row.smbc_balance ?? 0,
         resona: row.resona_balance ?? 0,
         rakuten: row.rakuten_balance ?? 0,
-        nisaPrincipal: row.nisa_principal ?? 0,
-        nisaBalance: row.nisa_balance ?? 0,
+        nisaPrincipal: nisaMerged.nisaPrincipal,
+        nisaBalance: nisaMerged.nisaBalance,
       },
       memo: row.memo || "",
       updatedAt: row.updated_at || new Date().toISOString(),
@@ -447,7 +477,31 @@
     if (mRes.error) throw new Error(`月次データの取得に失敗: ${mRes.error.message}`);
     if (dRes.error) throw new Error(`日次データの取得に失敗: ${dRes.error.message}`);
 
-    records = (mRes.data || []).map(dbRowToMonthly);
+    const monthlyRows = mRes.data || [];
+    const localNisaMap = readLocalNisaBalances();
+    dbMissingNisaColumns =
+      monthlyRows.length > 0 &&
+      (!Object.prototype.hasOwnProperty.call(monthlyRows[0], "nisa_principal") ||
+        !Object.prototype.hasOwnProperty.call(monthlyRows[0], "nisa_balance"));
+    updateNisaSyncNotice();
+
+    records = monthlyRows.map(dbRowToMonthly);
+
+    if (!dbMissingNisaColumns && monthlyRows.length > 0) {
+      for (const row of monthlyRows) {
+        const merged = window.KakeiboLogic.mergeMonthlyNisaFromRow(row, localNisaMap[row.month]);
+        if (merged.needsBackfill) {
+          const { error: backfillErr } = await supabaseClient
+            .from("monthly_records")
+            .update({ nisa_principal: merged.nisaPrincipal, nisa_balance: merged.nisaBalance })
+            .eq("user_id", currentUser.id)
+            .eq("month", row.month);
+          if (!backfillErr) {
+            writeLocalNisaBalance(row.month, merged.nisaPrincipal, merged.nisaBalance, false);
+          }
+        }
+      }
+    }
     dailyRecords = (dRes.data || []).map(dbRowToDaily);
     aiReports = aiRes.error ? [] : (aiRes.data || []);
     aiUsageLogs = logRes.error ? [] : (logRes.data || []);
@@ -1077,24 +1131,42 @@
 
     writeLocalSpotMemo(month, newRecord.expense.spotMemo);
 
+    let includeNisa = true;
+    let includeSpotMemo = true;
     if (isCloudMode) {
-      let { error } = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, true, true), { onConflict: "user_id,month" });
-      if (error && (error.message.includes("spot_memo") || error.message.includes("nisa_"))) {
-        const includeNisa = !error.message.includes("nisa_");
-        const fallback = await supabaseClient.from("monthly_records").upsert(monthlyToDbRow(newRecord, includeNisa, false), { onConflict: "user_id,month" });
-        error = fallback.error;
-        if (!error) showToast("基本データを保存しました（追加列は最新SQL実行後にDB同期されます）");
+      let error = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const res = await supabaseClient
+          .from("monthly_records")
+          .upsert(monthlyToDbRow(newRecord, includeNisa, includeSpotMemo), { onConflict: "user_id,month" });
+        error = res.error;
+        if (!error) break;
+        const next = window.KakeiboLogic.resolveMonthlyUpsertFallback(error.message, { includeNisa, includeSpotMemo });
+        if (!next.shouldRetry) break;
+        includeNisa = next.includeNisa;
+        includeSpotMemo = next.includeSpotMemo;
       }
       if (error) return alert(`保存に失敗しました: ${error.message}`);
+      dbMissingNisaColumns = !includeNisa;
+      updateNisaSyncNotice();
     }
+
+    writeLocalNisaBalance(month, newRecord.balances.nisaPrincipal, newRecord.balances.nisaBalance, isCloudMode && !includeNisa);
 
     const idx = records.findIndex((r) => r.month === month);
     if (idx >= 0) records[idx] = newRecord;
     else records.push(newRecord);
+    sortAllRecords();
     if (!isCloudMode) saveLocalData();
     renderAll();
     el.formTitle.textContent = `月次データの編集（${month}）`;
-    showToast(`${month} のデータを保存しました`);
+    if (isCloudMode && !includeNisa) {
+      showToast(`${month} を保存しました（NISAはこのブラウザ内に保存済み。他端末同期には supabase_v2_setup.sql の実行が必要です）`);
+    } else if (isCloudMode && !includeSpotMemo) {
+      showToast(`${month} を保存しました（スポットメモはこのブラウザ内に保存済み。他端末同期には supabase_v3_setup.sql の実行が必要です）`);
+    } else {
+      showToast(`${month} のデータを保存しました`);
+    }
   };
 
   // ========================================================================
@@ -1856,8 +1928,25 @@
           await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
           await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
           if (importedMonthly.length) {
-            const { error } = await supabaseClient.from("monthly_records").insert(importedMonthly.map((r) => monthlyToDbRow(r, true, true)));
+            let includeNisa = true;
+            let includeSpotMemo = true;
+            let error = null;
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              const res = await supabaseClient
+                .from("monthly_records")
+                .insert(importedMonthly.map((r) => monthlyToDbRow(r, includeNisa, includeSpotMemo)));
+              error = res.error;
+              if (!error) break;
+              const next = window.KakeiboLogic.resolveMonthlyUpsertFallback(error.message, { includeNisa, includeSpotMemo });
+              if (!next.shouldRetry) break;
+              includeNisa = next.includeNisa;
+              includeSpotMemo = next.includeSpotMemo;
+            }
             if (error) throw new Error(error.message);
+            importedMonthly.forEach((r) => {
+              writeLocalSpotMemo(r.month, r.expense?.spotMemo || "");
+              writeLocalNisaBalance(r.month, r.balances?.nisaPrincipal ?? 0, r.balances?.nisaBalance ?? 0, !includeNisa);
+            });
           }
           if (importedDaily.length) {
             const rows = importedDaily.map((d) => ({

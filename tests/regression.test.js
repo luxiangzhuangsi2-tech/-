@@ -260,5 +260,68 @@ test("固定費マスタ→月次入力コピー: カスタム月額固定費は
   assert.equal(mapped.skippedAnnualCount, 1);
 });
 
+test("NISA保存フォールバック: spot_memoとnisa列が両方未作成でも段階的にフォールバックできること", () => {
+  const step1 = logic.resolveMonthlyUpsertFallback(
+    "Could not find the 'spot_memo' column of 'monthly_records' in the schema cache",
+    { includeNisa: true, includeSpotMemo: true }
+  );
+  assert.deepEqual(step1, { shouldRetry: true, includeNisa: true, includeSpotMemo: false });
+
+  const step2 = logic.resolveMonthlyUpsertFallback(
+    "Could not find the 'nisa_balance' column of 'monthly_records' in the schema cache",
+    { includeNisa: step1.includeNisa, includeSpotMemo: step1.includeSpotMemo }
+  );
+  assert.deepEqual(step2, { shouldRetry: true, includeNisa: false, includeSpotMemo: false });
+
+  const unrelated = logic.resolveMonthlyUpsertFallback("JWT expired", { includeNisa: true, includeSpotMemo: true });
+  assert.equal(unrelated.shouldRetry, false);
+});
+
+test("NISA読込マージ: DBにNISA列がない場合はローカル保存値を復元し、列追加後は自動バックフィル対象になること", () => {
+  const noCol = logic.mergeMonthlyNisaFromRow(
+    { month: "2026-11", smbc_balance: 50000 },
+    { nisaPrincipal: 60000, nisaBalance: 65000, pendingSync: true }
+  );
+  assert.deepEqual(noCol, {
+    nisaPrincipal: 60000,
+    nisaBalance: 65000,
+    dbHasNisaColumns: false,
+    needsBackfill: false,
+  });
+
+  const backfill = logic.mergeMonthlyNisaFromRow(
+    { month: "2026-11", nisa_principal: 0, nisa_balance: 0 },
+    { nisaPrincipal: 60000, nisaBalance: 65000, pendingSync: true }
+  );
+  assert.deepEqual(backfill, {
+    nisaPrincipal: 60000,
+    nisaBalance: 65000,
+    dbHasNisaColumns: true,
+    needsBackfill: true,
+  });
+
+  const fromDb = logic.mergeMonthlyNisaFromRow(
+    { month: "2026-11", nisa_principal: 70000, nisa_balance: 78000 },
+    { nisaPrincipal: 60000, nisaBalance: 65000, pendingSync: true }
+  );
+  assert.deepEqual(fromDb, {
+    nisaPrincipal: 70000,
+    nisaBalance: 78000,
+    dbHasNisaColumns: true,
+    needsBackfill: false,
+  });
+
+  const intentionalZero = logic.mergeMonthlyNisaFromRow(
+    { month: "2026-11", nisa_principal: 0, nisa_balance: 0 },
+    { nisaPrincipal: 60000, nisaBalance: 65000, pendingSync: false }
+  );
+  assert.deepEqual(intentionalZero, {
+    nisaPrincipal: 0,
+    nisaBalance: 0,
+    dbHasNisaColumns: true,
+    needsBackfill: false,
+  });
+});
+
 
 
