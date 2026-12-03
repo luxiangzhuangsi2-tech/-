@@ -1,0 +1,56 @@
+name: Apply Supabase SQL Setup
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apply-sql:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Apply v2 & v3 SQL migrations and verify NISA columns
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+
+          run_query() {
+            local label="$1"
+            local sql="$2"
+            echo "=== ${label} ==="
+            local payload
+            payload=$(jq -n --arg q "$sql" '{query: $q}')
+            local resp_file
+            resp_file=$(mktemp)
+            local status
+            status=$(curl -sS -o "$resp_file" -w "%{http_code}" \
+              -X POST "https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_ID}/database/query" \
+              -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "$payload")
+            echo "HTTP status: ${status}"
+            if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+              cat "$resp_file"
+              rm -f "$resp_file"
+              exit 1
+            fi
+            cat "$resp_file"
+            echo ""
+            rm -f "$resp_file"
+          }
+
+          run_query "Before: monthly_records columns" \
+            "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'monthly_records' ORDER BY ordinal_position;"
+
+          run_query "Apply supabase_v2_setup.sql" "$(cat supabase_v2_setup.sql)"
+          run_query "Apply supabase_v3_setup.sql" "$(cat supabase_v3_setup.sql)"
+          run_query "Reload PostgREST schema cache" "NOTIFY pgrst, 'reload schema';"
+
+          run_query "After: monthly_records columns" \
+            "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'monthly_records' ORDER BY ordinal_position;"
+
+          run_query "Verify NISA registration status (booleans only)" \
+            "SELECT month, (nisa_principal = 86000 AND nisa_balance = 100792) AS has_target_nisa, (nisa_principal > 0 OR nisa_balance > 0) AS has_any_nisa FROM public.monthly_records ORDER BY month;"
