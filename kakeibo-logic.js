@@ -518,6 +518,42 @@
     return { weeks, undatedVariable, undatedFixed, totalVariable, totalFixed };
   };
 
+  const resolveCurrentMonthGoal = (aiReports, targetMonth) => {
+    const list = Array.isArray(aiReports) ? aiReports : [];
+    const currReport = list.find((r) => r?.month === targetMonth);
+    const currGoal = String(currReport?.current_month_goal || "").trim();
+    if (currGoal) {
+      return { goal: currGoal, source: "current_month", sourceMonth: targetMonth };
+    }
+    const prevMonth = getPrevMonthString(targetMonth);
+    const prevReport = prevMonth ? list.find((r) => r?.month === prevMonth) : null;
+    const prevNextGoal = String(prevReport?.next_month_goal || "").trim();
+    if (prevNextGoal) {
+      return { goal: prevNextGoal, source: "prev_month_next_goal", sourceMonth: prevMonth };
+    }
+    return { goal: "", source: "none", sourceMonth: "" };
+  };
+
+  const resolveDefaultChatScope = (targetMonth, todayStr) => {
+    const today = String(todayStr || "");
+    const todayYm = today.slice(0, 7);
+    const day = parseInt(today.slice(8, 10), 10);
+    if (targetMonth && todayYm && targetMonth === todayYm && Number.isFinite(day) && day < 25) {
+      return "weekly";
+    }
+    return "monthly";
+  };
+
+  const resolveAiReportUpsertFallback = (errorMessage, current = { includeCurrentGoal: true }) => {
+    const msg = String(errorMessage || "").toLowerCase();
+    const includeCurrentGoal = current?.includeCurrentGoal !== false;
+    const missingCurrentGoal = includeCurrentGoal && msg.includes("current_month_goal");
+    if (!missingCurrentGoal) {
+      return { shouldRetry: false, includeCurrentGoal };
+    }
+    return { shouldRetry: true, includeCurrentGoal: false };
+  };
+
   return {
     toSignedInt,
     normalizeCardName,
@@ -532,6 +568,9 @@
     summarizeWeeklyDaily,
     calcCardFixedVsVariable,
     summarizeWeeklyCard,
+    resolveCurrentMonthGoal,
+    resolveDefaultChatScope,
+    resolveAiReportUpsertFallback,
     DEFAULT_FIXED_COST_MASTERS,
     ACCOUNT_RULES,
     summarizeFixedCostMasters,

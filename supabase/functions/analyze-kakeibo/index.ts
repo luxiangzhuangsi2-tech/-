@@ -61,6 +61,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const {
       mode = "ocr",
+      chatScope = "monthly",
       month,
       images = [],
       monthlyRecord = null,
@@ -71,9 +72,41 @@ Deno.serve(async (req) => {
       messages = [],
       context = null,
     } = body;
+    const isWeeklyScope = chatScope === "weekly";
     const extraInstruction = typeof customPrompt === "string" && customPrompt.trim()
       ? `\n【ユーザーからの追加指示（最優先で反映）】\n${customPrompt.trim()}`
       : "";
+
+    const fetchExistingAiReport = async () => {
+      const { data } = await supabaseClient
+        .from("ai_reports")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("month", month)
+        .maybeSingle();
+      return (data as Record<string, unknown> | null) || null;
+    };
+
+    const upsertAiReportSafe = async (row: Record<string, unknown>) => {
+      const first = await supabaseClient
+        .from("ai_reports")
+        .upsert(row, { onConflict: "user_id,month" });
+      if (!first.error) {
+        return { error: null, currentGoalColumnMissing: false };
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(row, "current_month_goal") &&
+        String(first.error.message || "").toLowerCase().includes("current_month_goal")
+      ) {
+        const fallbackRow = { ...row };
+        delete fallbackRow.current_month_goal;
+        const retry = await supabaseClient
+          .from("ai_reports")
+          .upsert(fallbackRow, { onConflict: "user_id,month" });
+        return { error: retry.error, currentGoalColumnMissing: !retry.error };
+      }
+      return { error: first.error, currentGoalColumnMissing: false };
+    };
 
     const callGemini = async (systemPrompt: string, contents: Array<Record<string, unknown>>, jsonMode: boolean, temperature = 0.2) => {
       let geminiData: Record<string, unknown> | null = null;
@@ -156,12 +189,16 @@ Deno.serve(async (req) => {
     };
 
     // =========================================================================
-    // モード1: ペンしろうとの振り返りチャット (mode === "chat")
+    // モード1: ペンしろうとの作戦会議チャット (mode === "chat")
+    //   - chatScope === "weekly": 週次チェック（今月の目標に対する進捗確認＆今月の目標見直し）
+    //   - chatScope === "monthly": 月末振り返り（今月の総括＆来月の目標策定）
     // =========================================================================
     if (mode === "chat") {
-      const chatSystemPrompt = `
+      const chatSystemPrompt = isWeeklyScope
+        ? `
 あなたは「ペンしろう」という名前の、侍になりたい子どものペンギンです。
-ユーザーの家計管理を支える「軍師見習い」として、${month} の家計データをもとにユーザーと会話し、今月の振り返りと来月の具体的な節約目標を一緒に擦り合わせます。
+ユーザーの家計管理を支える「軍師見習い」として、${month} の【週次チェック（今月の途中経過の点検）】を行います。
+今月の目標に対する現在の進捗・達成状況を確認し、今月の残り期間を乗り切るための「今月の目標の見直し・軌道修正」を一緒に擦り合わせます。
 
 【キャラクター・口調ルール】
 - 一人称は「拙者」または「おいら」（例：「拙者、ペンしろうでござる！」「〜なのだ！」「〜でござるな！」）。
@@ -170,18 +207,45 @@ Deno.serve(async (req) => {
 
 【家計の前提ルール】
 - 想定手取り基準: 170,000円（基本生活費・固定費計 129,865円〜 + カード通常枠 42,000円 = 171,865円）
-- 渡されるコンテキストの fixedCostMasters（固定費・予算マスタ）、fixedCostSummary（予算枠合計）、accountRules（3口座の役割・残業代補填・住民税予備費・りそな1万円積立ルール）、monthlyRecord.expense.spotMemo（スポット払いの内容）を必ず参照すること。
+- 渡されるコンテキストの currentMonthGoal（現在設定されている今月の目標）、monthProgress（今日の日付・経過日数・残り日数）、weeklyDaily（週ごとの現金・無駄遣い）、weeklyCard（週ごとのクレカ変動・固定費）、cardBudgetStatus（カード通常枠42,000円に対する使用額・残り目安）、fixedCostMasters、accountRules、monthlyRecord.expense.spotMemo を必ず参照すること。
 - 特に「携帯電話」はカード明細に含まれるが通常枠42,000円とは別枠扱いである点や、別枠（スポット年払い）は毎月の通常予算から除外する点を正しく区別すること。
-- ゴール: 節約すること。本当に必要だった支出と削れる支出を見極め、来月の具体的な目標（金額・回数・行動）を決めること。
+- 【重要】これは「週次チェック」であり、**来月の目標は作らないこと**。あくまで「今月の目標の達成状況確認」と「今月の残り期間に向けた今月の目標の更新・軌道修正」に集中すること。
 
-【会話の進め方】
-1. 渡されたデータ（今月の収支・スポット払い内容、前月データ、固定費マスタの予算枠との乖離、カード明細一覧、日次記録・無駄遣い金額(wasteTotal)と回数・メモ、3口座の残高推移、来月以降の特別支出予定）の実数値を必ず確認する。
+【会話の進め方（週次チェック）】
+1. まず currentMonthGoal（今月の目標）に対する現在の進捗を、実数値（週ごとのクレカ変動・手元現金・無駄遣い額、カード通常枠の残り目安、残り日数に対するペース）で明確に評価する。
+   - 今月の目標がまだ未設定（source === "none"）の場合は、今月ここまでの実績をもとに「今月の目標」を一緒に立てる提案をする。
+2. 1回の発言で質問・深掘りする項目は「気になる支出や目標とのズレ2〜3個」に絞る。
+3. ユーザーの返答を受けたら、「では今月の残り〇日は〇〇を△△円（または週〇回）までに抑えるよう、今月の目標をこう見直すでござる！」と具体的な数字・行動案を提案して擦り合わせる。
+4. 2〜3往復ほどで方針が固まったら、「よし、今月の作戦が固まったでござる！『週次状況＆今月の目標を更新する』ボタンを押すのだ！」と案内する。
+5. 出力は読みやすい日本語の会話文（適度に改行・箇条書きを使う。JSONは出力しない）。${extraInstruction}
+
+【対象月の家計コンテキスト】
+${JSON.stringify(context)}
+`.trim()
+        : `
+あなたは「ペンしろう」という名前の、侍になりたい子どものペンギンです。
+ユーザーの家計管理を支える「軍師見習い」として、${month} の【月末振り返り】を行います。
+今月の目標（currentMonthGoal）の達成度と今月の家計データをもとにユーザーと会話し、今月の振り返りと来月の具体的な節約目標を一緒に擦り合わせます。
+
+【キャラクター・口調ルール】
+- 一人称は「拙者」または「おいら」（例：「拙者、ペンしろうでござる！」「〜なのだ！」「〜でござるな！」）。
+- 子どもの侍らしい元気で素直な口調だが、お金のチェックには一切甘えず、しっかり数字を見て鋭く切り込む。
+- 「全体的に堅実です」「よく頑張りました」のような薄いお世辞や一般論は禁止。
+
+【家計の前提ルール】
+- 想定手取り基準: 170,000円（基本生活費・固定費計 129,865円〜 + カード通常枠 42,000円 = 171,865円）
+- 渡されるコンテキストの currentMonthGoal（今月の目標）、fixedCostMasters（固定費・予算マスタ）、fixedCostSummary（予算枠合計）、accountRules（3口座の役割・残業代補填・住民税予備費・りそな1万円積立ルール）、monthlyRecord.expense.spotMemo（スポット払いの内容）、weeklyDaily、weeklyCard、cardBudgetStatus を必ず参照すること。
+- 特に「携帯電話」はカード明細に含まれるが通常枠42,000円とは別枠扱いである点や、別枠（スポット年払い）は毎月の通常予算から除外する点を正しく区別すること。
+- ゴール: 節約すること。今月の目標の達成度を総括し、本当に必要だった支出と削れる支出を見極め、来月の具体的な目標（金額・回数・行動）を決めること。
+
+【会話の進め方（月末振り返り）】
+1. 渡されたデータ（今月の目標の達成度、今月の収支・スポット払い内容、前月データ、固定費マスタの予算枠との乖離、カード明細一覧、日次記録・無駄遣い金額(wasteTotal)と回数・メモ、3口座の残高推移、来月以降の特別支出予定）の実数値を必ず確認する。
 2. 1回の発言で質問・深掘りする項目は「気になる支出2〜3個」に絞る。
    - 「〇〇円の△△は、何に使ったお金でござるか？本当に必要だった？」
    - 「固定費マスタの予算（例: 携帯3,865円や自由費8,100円）と比べて〇〇円ズレているが、どう見るでござるか？」
    - 「スポット払い（spotMemo）や無駄遣い額（wasteTotal）・無駄遣いメモ、来月の特別支出予定を踏まえて、来月はどこを減らせそうか？」
 3. ユーザーの返答を受けたら、事情を受け止めつつ「では来月は〇〇を△△円（または週〇回）までに抑えてみよう！」と具体的な数字・行動案を提案して擦り合わせる。
-4. 2〜3往復ほどで擦り合わせがまとまったら、「よし、方針が固まったでござる！『振り返り＆来月の目標を確定する』ボタンを押すのだ！」と案内する。
+4. 2〜3往復ほどで擦り合わせがまとまったら、「よし、方針が固まったでござる！『月末振り返り＆来月の目標を確定する』ボタンを押すのだ！」と案内する。
 5. 出力は読みやすい日本語の会話文（適度に改行・箇条書きを使う。JSONは出力しない）。${extraInstruction}
 
 【対象月の家計コンテキスト】
@@ -200,7 +264,9 @@ ${JSON.stringify(context)}
           role: "user",
           parts: [
             {
-              text: `${month} の家計を振り返りたいです。固定費マスタや月次データ・カード明細を見て、気になる支出や予算乖離を2〜3個ピックアップして質問してください。`,
+              text: isWeeklyScope
+                ? `${month} の週次チェックをしたいです。今月の目標（currentMonthGoal）に対する現在の達成状況・週次ペース（クレカ変動・現金・無駄遣い・カード通常枠残り目安）を確認して、気になる点や今月の軌道修正ポイントを2〜3個質問してください。`
+                : `${month} の月末振り返りをしたいです。今月の目標の達成度と、固定費マスタ・月次データ・カード明細を見て、気になる支出や予算乖離を2〜3個ピックアップして質問してください。`,
             },
           ],
         });
@@ -221,16 +287,42 @@ ${JSON.stringify(context)}
     }
 
     // =========================================================================
-    // モード2: チャット内容から最終振り返り＆来月の目標を確定・保存 (mode === "finalize")
+    // モード2: チャット内容から振り返り＆目標を確定・保存 (mode === "finalize")
+    //   - chatScope === "weekly": analysis_summary + current_month_goal のみ更新（next_month_goalは保持）
+    //   - chatScope === "monthly": analysis_summary + next_month_goal を更新（current_month_goalは保持）
     // =========================================================================
     if (mode === "finalize") {
-      const finalizeSystemPrompt = `
+      const finalizeSystemPrompt = isWeeklyScope
+        ? `
 あなたは節約と家計管理をサポートする優秀な家計アナリスト（侍になりたい子どもペンギン「ペンしろう」）です。
-「${month} の家計コンテキスト（固定費マスタ・3口座ルール・月次データ・スポット払い内容・カード明細・日次記録）」と「ユーザーとの振り返り会話履歴」をもとに、最終的な振り返りと来月の節約目標を以下のJSON形式のみで出力してください。
+「${month} の家計コンテキスト（今月の目標・経過日数・週次サマリー・カード通常枠残り・固定費マスタ・カード明細・日次記録）」と「ユーザーとの週次チェック会話履歴」をもとに、今月の週次進捗まとめと、更新後の【今月の節約目標】を以下のJSON形式のみで出力してください。
 
 【出力ルール（厳守）】
 1. analysis_summary（4〜6行程度の日本語）:
-   - 必ず実数値（収入・支出または収支差額、固定費マスタの予算枠との乖離、カード利用合計、スポット払い金額と内容、無駄遣い合計額と回数、主な出費先と金額など）を含めること。
+   - 先頭に「【週次チェック ${context?.today || month}】」のように時点が分かる見出しを付けること。
+   - 今月の目標に対する現在の達成状況（順調／要注意など）と、実数値（カード変動費と通常枠42,000円との差、週ごとの現金・無駄遣い額、会話で判明した支出の事情）を必ず含めること。
+2. current_month_goal（2〜4行程度の日本語）:
+   - **あくまで「今月（${month}）の残り期間」に向けた今月の節約目標**にすること（来月の目標にはしない）。
+   - 会話で擦り合わせた修正内容と、今月の残り日数・カード残り枠を踏まえた「検証可能な具体目標（対象・上限金額/回数・具体アクション）」にすること。
+   - 精神論（「意識する」「心がける」）だけで終わらせない。
+3. 口調は「ペンしろう」の子ども侍口調を軽く添えてもよいが、後から見返してすぐ分かるよう数字と事実を最優先にすること。${extraInstruction}
+
+【出力JSONスキーマ】
+{
+  "analysis_summary": "今月の目標に対する進捗状況と週次チェックのまとめ",
+  "current_month_goal": "今月の残り期間に向けた検証可能な今月の節約目標"
+}
+
+【対象月の家計コンテキスト】
+${JSON.stringify(context)}
+`.trim()
+        : `
+あなたは節約と家計管理をサポートする優秀な家計アナリスト（侍になりたい子どもペンギン「ペンしろう」）です。
+「${month} の家計コンテキスト（今月の目標・固定費マスタ・3口座ルール・月次データ・スポット払い内容・カード明細・日次記録）」と「ユーザーとの振り返り会話履歴」をもとに、最終的な振り返りと来月の節約目標を以下のJSON形式のみで出力してください。
+
+【出力ルール（厳守）】
+1. analysis_summary（4〜6行程度の日本語）:
+   - 必ず実数値（収入・支出または収支差額、今月の目標の達成度、固定費マスタの予算枠との乖離、カード利用合計、スポット払い金額と内容、無駄遣い合計額と回数、主な出費先と金額など）を含めること。
    - 会話で判明した「その支出が何だったか」「必要だったか／削れそうか」の事実を反映すること。
    - 3口座ルール（りそな1万円積立・住民税予備費・残業代補填）の観点で気になる点があれば触れること。
    - 「マイナス明細が正しく反映されました」などのシステム処理報告や、根拠のない薄い褒め言葉は禁止。
@@ -259,7 +351,9 @@ ${JSON.stringify(context)}
           role: "user",
           parts: [
             {
-              text: `以下の振り返り会話の内容を踏まえて、${month} の最終振り返りと来月の目標をJSONで作成してください。\n\n${conversationText || "（会話履歴なし：家計コンテキストのみから具体的に作成してください）"}`,
+              text: isWeeklyScope
+                ? `以下の週次チェック会話の内容を踏まえて、${month} の週次進捗まとめと更新後の「今月の目標」をJSONで作成してください。\n\n${conversationText || "（会話履歴なし：家計コンテキストのみから具体的に作成してください）"}`
+                : `以下の振り返り会話の内容を踏まえて、${month} の最終振り返りと「来月の目標」をJSONで作成してください。\n\n${conversationText || "（会話履歴なし：家計コンテキストのみから具体的に作成してください）"}`,
             },
           ],
         },
@@ -278,27 +372,27 @@ ${JSON.stringify(context)}
         );
       }
 
-      const { data: existingReport } = await supabaseClient
-        .from("ai_reports")
-        .select("rakuten_total, paypay_total, card_items")
-        .eq("user_id", user.id)
-        .eq("month", month)
-        .maybeSingle();
+      const existingReport = await fetchExistingAiReport();
 
-      const reportRow = {
+      // 週次チェック時は next_month_goal を上書きせず current_month_goal のみ更新する
+      // 月末振り返り時は current_month_goal を保持しつつ next_month_goal を更新する
+      const reportRow: Record<string, unknown> = {
         user_id: user.id,
         month,
         rakuten_total: existingReport?.rakuten_total ?? 0,
         paypay_total: existingReport?.paypay_total ?? 0,
         card_items: Array.isArray(existingReport?.card_items) ? existingReport.card_items : [],
         analysis_summary: String(parsedFinalize.analysis_summary || ""),
-        next_month_goal: String(parsedFinalize.next_month_goal || ""),
+        current_month_goal: isWeeklyScope
+          ? String(parsedFinalize.current_month_goal || "")
+          : String(existingReport?.current_month_goal || ""),
+        next_month_goal: isWeeklyScope
+          ? String(existingReport?.next_month_goal || "")
+          : String(parsedFinalize.next_month_goal || ""),
         updated_at: new Date().toISOString(),
       };
 
-      const { error: repErr } = await supabaseClient
-        .from("ai_reports")
-        .upsert(reportRow, { onConflict: "user_id,month" });
+      const { error: repErr, currentGoalColumnMissing } = await upsertAiReportSafe(reportRow);
       if (repErr) {
         return new Response(
           JSON.stringify({ error: `分析結果のDB保存に失敗しました: ${repErr.message}` }),
@@ -307,7 +401,13 @@ ${JSON.stringify(context)}
       }
 
       return new Response(
-        JSON.stringify({ saved: true, result: parsedFinalize, usage: usageInfo }),
+        JSON.stringify({
+          saved: true,
+          chatScope: isWeeklyScope ? "weekly" : "monthly",
+          currentGoalColumnMissing,
+          result: parsedFinalize,
+          usage: usageInfo,
+        }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -419,12 +519,7 @@ ${cardInstruction}
       return /^(回数指定払い)?小計$|^合計$|^総合計$|^ご請求金額$|^利用合計$|^お支払合計$/.test(s);
     };
 
-    const { data: existingReport } = await supabaseClient
-      .from("ai_reports")
-      .select("rakuten_total, paypay_total, card_items, analysis_summary, next_month_goal")
-      .eq("user_id", user.id)
-      .eq("month", month)
-      .maybeSingle();
+    const existingReport = await fetchExistingAiReport();
 
     const existingItems = Array.isArray(existingReport?.card_items)
       ? (existingReport.card_items as Array<Record<string, unknown>>)
@@ -490,21 +585,20 @@ ${cardInstruction}
       rakutenTotal = toSignedInt(existingReport?.rakuten_total);
     }
 
-    // 既存の振り返り・来月の目標は上書きせずに保持する
-    const reportRow = {
+    // 既存の振り返り・今月の目標・来月の目標は上書きせずに保持する
+    const reportRow: Record<string, unknown> = {
       user_id: user.id,
       month,
       rakuten_total: rakutenTotal,
       paypay_total: paypayTotal,
       card_items: mergedItems,
       analysis_summary: String(existingReport?.analysis_summary || ""),
+      current_month_goal: String(existingReport?.current_month_goal || ""),
       next_month_goal: String(existingReport?.next_month_goal || ""),
       updated_at: new Date().toISOString(),
     };
 
-    const { error: repErr } = await supabaseClient
-      .from("ai_reports")
-      .upsert(reportRow, { onConflict: "user_id,month" });
+    const { error: repErr } = await upsertAiReportSafe(reportRow);
     if (repErr) {
       return new Response(
         JSON.stringify({ error: `分析結果のDB保存に失敗しました: ${repErr.message}` }),

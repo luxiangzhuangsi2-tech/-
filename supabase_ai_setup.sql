@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS public.ai_reports (
   rakuten_total integer NOT NULL DEFAULT 0,
   paypay_total integer NOT NULL DEFAULT 0,
   card_items jsonb NOT NULL DEFAULT '[]'::jsonb, -- 読み取った明細配列
-  analysis_summary text NOT NULL DEFAULT '',     -- 今月の振り返り分析
+  analysis_summary text NOT NULL DEFAULT '',     -- 今月の振り返り・週次状況
+  current_month_goal text NOT NULL DEFAULT '',   -- 今月の節約目標（週次見直し用）
   next_month_goal text NOT NULL DEFAULT '',      -- 来月の目標
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, month)

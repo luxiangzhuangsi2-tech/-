@@ -129,4 +129,77 @@ test.describe("家計簿アプリ E2Eテスト", () => {
     await page.click('.tab-btn[data-tab="entry"]');
     await expect(page.locator("#record-count")).not.toHaveText("0件");
   });
+
+  test("週次見直しの今月の目標と来月の目標が分離され、先月の来月目標が自動引き継ぎされる", async ({ page }) => {
+    await enableLocalMode(page);
+    await page.goto("/");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+
+    // 現在表示されている今月と先月を取得
+    const currentYm = (await page.locator("#cockpit-month-label").textContent()).trim();
+    const [y, m] = currentYm.split("-").map(Number);
+    const prevDate = new Date(y, m - 2, 1);
+    const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, "0")}`;
+
+    // 1. 先月の「来月の節約目標」を保存する
+    await page.click('.tab-btn[data-tab="ai"]');
+    await page.fill("#ai-target-month", prevYm);
+    await page.fill("#ai-next-goal", "先月決めた目標：今月はコンビニ週2回まで");
+    await page.click("#btn-save-ai-report");
+
+    // トップ画面コックピットに先月から引き継がれた目標が表示されること
+    await page.click('.tab-btn[data-tab="dashboard"]');
+    await expect(page.locator("#cockpit-goal-text")).toContainText("先月決めた目標：今月はコンビニ週2回まで");
+    await expect(page.locator("#cockpit-goal-source")).toContainText(`${prevYm}から引継`);
+
+    // 2. 今月のAI分析タブで「今月の目標」を週次見直しとして更新しても、来月の目標には統合されないこと
+    await page.click('.tab-btn[data-tab="ai"]');
+    await page.fill("#ai-target-month", currentYm);
+    await expect(page.locator("#ai-current-goal")).toHaveValue("先月決めた目標：今月はコンビニ週2回まで");
+    await expect(page.locator("#ai-next-goal")).toHaveValue("");
+
+    await page.fill("#ai-current-goal", "週次見直し後：今月残りはカフェ0回＆変動費1万円以内");
+    await page.fill("#ai-analysis-summary", "【週次チェック】第1週は順調だがカフェ代が増え気味");
+    await page.click("#btn-save-ai-report");
+
+    // 来月の目標は空のままで統合されていないこと
+    await expect(page.locator("#ai-next-goal")).toHaveValue("");
+    await expect(page.locator("#ai-current-goal-source")).toContainText("週次見直し済");
+
+    // トップ画面コックピットに即座に反映されること
+    await page.click('.tab-btn[data-tab="dashboard"]');
+    await expect(page.locator("#cockpit-goal-text")).toContainText("週次見直し後：今月残りはカフェ0回＆変動費1万円以内");
+    await expect(page.locator("#cockpit-goal-source")).toContainText("週次見直し済");
+
+    // 3. 今月の「来月の節約目標」を保存しても、今月の目標が上書きされないこと
+    await page.click('.tab-btn[data-tab="ai"]');
+    await page.fill("#ai-next-goal", "来月専用の目標：外食を月1万円以内に抑える");
+    await page.click("#btn-save-ai-report");
+
+    await expect(page.locator("#ai-current-goal")).toHaveValue("週次見直し後：今月残りはカフェ0回＆変動費1万円以内");
+    await expect(page.locator("#ai-next-goal")).toHaveValue("来月専用の目標：外食を月1万円以内に抑える");
+
+    await page.click('.tab-btn[data-tab="dashboard"]');
+    await expect(page.locator("#cockpit-goal-text")).toContainText("週次見直し後：今月残りはカフェ0回＆変動費1万円以内");
+  });
+
+  test("トップ画面の「週次で見直す」から週次チェックへ遷移し、週次/月末モードを切り替えられる", async ({ page }) => {
+    await enableLocalMode(page);
+    await page.goto("/");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+
+    // トップ画面コックピットから「週次で見直す」をクリック
+    await page.click("#btn-cockpit-weekly-review");
+    await expect(page.locator("#tab-ai")).toHaveClass(/active/);
+    await expect(page.locator('input[name="ai-chat-scope"][value="weekly"]')).toBeChecked();
+    await expect(page.locator("#btn-ai-chat-start")).toContainText("週次チェックを始める");
+    await expect(page.locator("#btn-ai-chat-finalize")).toContainText("今月の目標を更新する");
+
+    // 月末振り返りモードへ切り替えると文言が切り替わること
+    await page.check('input[name="ai-chat-scope"][value="monthly"]');
+    await expect(page.locator("#btn-ai-chat-start")).toContainText("月末振り返りを始める");
+    await expect(page.locator("#btn-ai-chat-finalize")).toContainText("来月の目標を確定する");
+  });
 });

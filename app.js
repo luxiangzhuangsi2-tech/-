@@ -10,6 +10,7 @@
     monthly: "kakeibo_monthly_records_v1",
     daily: "kakeibo_daily_records_v1",
     aiReports: "kakeibo_ai_reports_v1",
+    currentMonthGoals: "kakeibo_ai_current_goals_v1",
     events: "kakeibo_special_events_v1",
     fixedMasters: "kakeibo_fixed_cost_masters_v1",
     spotMemos: "kakeibo_spot_memos_v1",
@@ -64,6 +65,7 @@
   let currentUser = null;
   let isCloudMode = false;
   let dbMissingNisaColumns = false;
+  let dbMissingCurrentGoalColumn = false;
 
   const $ = (id) => document.getElementById(id);
   const el = {
@@ -81,6 +83,8 @@
     // 年次分析・月次診断
     cockpitMonthLabel: $("cockpit-month-label"),
     cockpitSalaryMode: $("cockpit-salary-mode"),
+    cockpitGoalSource: $("cockpit-goal-source"),
+    btnCockpitWeeklyReview: $("btn-cockpit-weekly-review"),
     cockpitGoalText: $("cockpit-goal-text"),
     cockpitRemainBox: $("cockpit-remain-box"),
     cockpitWeeklyGrid: $("cockpit-weekly-grid"),
@@ -171,6 +175,8 @@
     btnCopyAiPrompt: $("btn-copy-ai-prompt"),
     btnRunAiAnalysis: $("btn-run-ai-analysis"),
     aiStatusMsg: $("ai-status-msg"),
+    aiChatCard: $("ai-chat-card"),
+    aiChatModeDesc: $("ai-chat-mode-desc"),
     aiChatMessages: $("ai-chat-messages"),
     aiChatInput: $("ai-chat-input"),
     btnAiChatStart: $("btn-ai-chat-start"),
@@ -184,6 +190,9 @@
     aiCardBreakdownHint: $("ai-card-breakdown-hint"),
     aiRakutenTotal: $("ai-rakuten-total"),
     aiPaypayTotal: $("ai-paypay-total"),
+    aiCurrentGoal: $("ai-current-goal"),
+    aiCurrentGoalSource: $("ai-current-goal-source"),
+    aiCurrentGoalSyncNotice: $("ai-current-goal-sync-notice"),
     aiAnalysisSummary: $("ai-analysis-summary"),
     aiNextGoal: $("ai-next-goal"),
     btnSaveAiReport: $("btn-save-ai-report"),
@@ -509,6 +518,60 @@
     sortAllRecords();
   };
 
+  const readLocalCurrentMonthGoals = () => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.currentMonthGoals) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeLocalCurrentMonthGoal = (month, goalText, pendingSync = false) => {
+    const map = readLocalCurrentMonthGoals();
+    const cleaned = String(goalText || "").trim();
+    if (cleaned) {
+      map[month] = { goal: cleaned, pendingSync: Boolean(pendingSync) };
+    } else {
+      delete map[month];
+    }
+    localStorage.setItem(STORAGE_KEYS.currentMonthGoals, JSON.stringify(map));
+  };
+
+  const updateCurrentGoalSyncNotice = () => {
+    if (el.aiCurrentGoalSyncNotice) {
+      el.aiCurrentGoalSyncNotice.hidden = !(isCloudMode && dbMissingCurrentGoalColumn);
+    }
+  };
+
+  const upsertAiReportCloudSafe = async (reportObj) => {
+    let includeCurrentGoal = true;
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const payload = { user_id: currentUser.id, ...reportObj };
+      if (!includeCurrentGoal) delete payload.current_month_goal;
+      const { error } = await supabaseClient
+        .from("ai_reports")
+        .upsert(payload, { onConflict: "user_id,month" });
+      if (!error) {
+        if (!includeCurrentGoal) {
+          dbMissingCurrentGoalColumn = true;
+          writeLocalCurrentMonthGoal(reportObj.month, reportObj.current_month_goal || "", true);
+        } else {
+          dbMissingCurrentGoalColumn = false;
+          writeLocalCurrentMonthGoal(reportObj.month, reportObj.current_month_goal || "", false);
+        }
+        updateCurrentGoalSyncNotice();
+        return { error: null, includeCurrentGoal };
+      }
+      lastError = error;
+      const fb = window.KakeiboLogic.resolveAiReportUpsertFallback(error.message, { includeCurrentGoal });
+      if (!fb.shouldRetry) break;
+      includeCurrentGoal = fb.includeCurrentGoal;
+    }
+    return { error: lastError, includeCurrentGoal };
+  };
+
   const saveLocalData = () => {
     sortAllRecords();
     localStorage.setItem(STORAGE_KEYS.monthly, JSON.stringify(records));
@@ -558,7 +621,35 @@
       }
     }
     dailyRecords = (dRes.data || []).map(dbRowToDaily);
-    aiReports = aiRes.error ? [] : (aiRes.data || []);
+    const rawAiRows = aiRes.error ? [] : (aiRes.data || []);
+    const localGoalMap = readLocalCurrentMonthGoals();
+    dbMissingCurrentGoalColumn =
+      rawAiRows.length > 0 && !Object.prototype.hasOwnProperty.call(rawAiRows[0], "current_month_goal");
+    updateCurrentGoalSyncNotice();
+    aiReports = rawAiRows.map((row) => {
+      const hasCol = Object.prototype.hasOwnProperty.call(row, "current_month_goal");
+      const dbGoal = hasCol ? String(row.current_month_goal || "") : "";
+      const localEntry = localGoalMap[row.month];
+      const mergedGoal = dbGoal || (!hasCol && localEntry?.goal ? String(localEntry.goal) : "");
+      return { ...row, current_month_goal: mergedGoal };
+    });
+    if (!dbMissingCurrentGoalColumn && rawAiRows.length > 0) {
+      for (const row of rawAiRows) {
+        const localEntry = localGoalMap[row.month];
+        if (!String(row.current_month_goal || "").trim() && localEntry?.pendingSync && localEntry?.goal) {
+          const { error: bfErr } = await supabaseClient
+            .from("ai_reports")
+            .update({ current_month_goal: localEntry.goal })
+            .eq("user_id", currentUser.id)
+            .eq("month", row.month);
+          if (!bfErr) {
+            writeLocalCurrentMonthGoal(row.month, localEntry.goal, false);
+            const target = aiReports.find((r) => r.month === row.month);
+            if (target) target.current_month_goal = localEntry.goal;
+          }
+        }
+      }
+    }
     aiUsageLogs = logRes.error ? [] : (logRes.data || []);
     specialEvents = evRes.error ? JSON.parse(localStorage.getItem(STORAGE_KEYS.events) || "[]") : (evRes.data || []);
 
@@ -774,13 +865,23 @@
     const currentYm = getTodayString().slice(0, 7);
     el.cockpitMonthLabel.textContent = currentYm;
 
-    // 先月決めた「来月の目標」を今月の目標として表示（なければ当月の目標）
-    const prevYm = window.KakeiboLogic.getPrevMonthString(currentYm);
-    const prevReport = aiReports.find((r) => r.month === prevYm);
+    // 当月の「今月の目標（週次見直し）」を最優先し、未設定なら先月の「来月の目標」を引き継ぐ（当月の来月目標は混ぜない）
     const currReport = aiReports.find((r) => r.month === currentYm);
-    const activeGoal = (prevReport?.next_month_goal || "").trim() || (currReport?.next_month_goal || "").trim();
+    const goalInfo = window.KakeiboLogic.resolveCurrentMonthGoal(aiReports, currentYm);
     el.cockpitGoalText.textContent =
-      activeGoal || "まだ目標が設定されていません（AI分析タブで先月の振り返りから設定できます）";
+      goalInfo.goal || "まだ今月の目標が設定されていません（「週次で見直す」またはAI分析タブから設定できます）";
+    if (el.cockpitGoalSource) {
+      el.cockpitGoalSource.className = "goal-source-badge";
+      if (goalInfo.source === "current_month") {
+        el.cockpitGoalSource.textContent = "週次見直し済";
+        el.cockpitGoalSource.classList.add("weekly");
+      } else if (goalInfo.source === "prev_month_next_goal") {
+        el.cockpitGoalSource.textContent = `${goalInfo.sourceMonth}から引継`;
+        el.cockpitGoalSource.classList.add("inherited");
+      } else {
+        el.cockpitGoalSource.textContent = "";
+      }
+    }
 
     // 今月の給料確定前（基準予算モード）か確定後（実収入モード）かを判定
     const currRec = records.find((r) => r.month === currentYm);
@@ -1476,14 +1577,13 @@
       paypay_total: paypayTotal,
       card_items: cleanItems,
       analysis_summary: existing?.analysis_summary || "",
+      current_month_goal: existing?.current_month_goal || "",
       next_month_goal: existing?.next_month_goal || "",
       updated_at: new Date().toISOString(),
     };
 
     if (isCloudMode && supabaseClient) {
-      const { error } = await supabaseClient
-        .from("ai_reports")
-        .upsert({ user_id: currentUser.id, ...reportObj }, { onConflict: "user_id,month" });
+      const { error } = await upsertAiReportCloudSafe(reportObj);
       if (error) return alert(`明細の保存に失敗しました: ${error.message}`);
       await loadCloudData();
     } else {
@@ -1506,9 +1606,26 @@
     const rakutenTotal = report?.rakuten_total || 0;
     const paypayTotal = report?.paypay_total || 0;
     const items = Array.isArray(report?.card_items) ? report.card_items : [];
+    const currentGoalInfo = window.KakeiboLogic.resolveCurrentMonthGoal(aiReports, targetMonth);
 
     el.aiRakutenTotal.textContent = formatYen(rakutenTotal);
     el.aiPaypayTotal.textContent = formatYen(paypayTotal);
+    if (el.aiCurrentGoal) {
+      el.aiCurrentGoal.value = currentGoalInfo.goal || "";
+    }
+    if (el.aiCurrentGoalSource) {
+      el.aiCurrentGoalSource.className = "goal-source-badge";
+      if (currentGoalInfo.source === "current_month") {
+        el.aiCurrentGoalSource.textContent = "今月専用・週次見直し済";
+        el.aiCurrentGoalSource.classList.add("weekly");
+      } else if (currentGoalInfo.source === "prev_month_next_goal") {
+        el.aiCurrentGoalSource.textContent = `先月 ${currentGoalInfo.sourceMonth} から引継中`;
+        el.aiCurrentGoalSource.classList.add("inherited");
+      } else {
+        el.aiCurrentGoalSource.textContent = "未設定";
+      }
+    }
+    updateCurrentGoalSyncNotice();
     el.aiAnalysisSummary.value = report?.analysis_summary || "";
     el.aiNextGoal.value = report?.next_month_goal || "";
     const hideApply = rakutenTotal === 0 && paypayTotal === 0;
@@ -1789,13 +1906,16 @@
     const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
     const monthlyRecord = records.find((r) => r.month === month) || null;
     const dailySummary = buildDailySummary(month);
+    const currentGoalInfo = window.KakeiboLogic.resolveCurrentMonthGoal(aiReports, month);
+    const isWeekly = getSelectedAiChatScope() === "weekly";
     const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
     const promptText = [
       `あなたは節約と家計管理をサポートする優秀な家計アナリストです。`,
-      `添付する ${month} のクレジットカード明細スクリーンショット画像と、以下の家計データを読み取り、分析してください。`,
+      `添付する ${month} のクレジットカード明細スクリーンショット画像と、以下の家計データを読み取り、${isWeekly ? "週次チェック（今月の目標に対する進捗確認）" : "月末振り返り"}として分析してください。`,
       ``,
-      `【家計の基準予算】`,
+      `【家計の基準予算・今月の目標】`,
       `- 想定手取り: ${formatYen(BUDGET.incomeTarget)} / 固定生活費基準: ${formatYen(BUDGET.fixedBase)} / カード通常枠: ${formatYen(BUDGET.cardLimit)}`,
+      `- 現在の「今月の目標」: ${currentGoalInfo.goal || "（未設定）"}`,
       `- 対象月(${month})の月次確定データ: ${JSON.stringify(monthlyRecord)}`,
       `- 対象月(${month})の毎日記録サマリー: ${JSON.stringify(dailySummary)}`,
       ``,
@@ -1803,7 +1923,9 @@
       `- 楽天カード・PayPayカード・その他カード（三井住友/Olive等）を判別し、日付・利用店名・カテゴリ・金額を抽出`,
       `- キャンセル・返金・ポイント充当などは必ずマイナス値（例: -1500）で計算`,
       `- 小計・合計行は明細に含めず、請求予定額との整合性を確認`,
-      `- 最後に「今月の振り返り（3〜5行）」と「来月の具体的な節約目標（2〜3行）」を提案してください`,
+      isWeekly
+        ? `- 最後に「今月の目標に対する現在の達成状況・週次進捗（3〜5行）」と「今月の残り期間に向けた今月の目標の見直し案（2〜3行）」を提案してください（来月の目標には統合しない）`
+        : `- 最後に「今月の目標の達成度を含む振り返り（3〜5行）」と「来月の具体的な節約目標（2〜3行）」を提案してください`,
       customPrompt ? `\n【追加の指示】\n${customPrompt}` : "",
     ]
       .filter(Boolean)
@@ -1903,12 +2025,64 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   };
 
-  const buildAiContext = (month) => {
+  const getSelectedAiChatScope = () => {
+    const checked = document.querySelector('input[name="ai-chat-scope"]:checked');
+    return checked?.value === "weekly" ? "weekly" : "monthly";
+  };
+
+  const setAiChatScope = (scope) => {
+    const targetVal = scope === "weekly" ? "weekly" : "monthly";
+    document.querySelectorAll('input[name="ai-chat-scope"]').forEach((rad) => {
+      rad.checked = rad.value === targetVal;
+    });
+    updateAiChatModeUI();
+  };
+
+  const updateAiChatModeUI = () => {
+    const isWeekly = getSelectedAiChatScope() === "weekly";
+    if (el.aiChatModeDesc) {
+      el.aiChatModeDesc.textContent = isWeekly
+        ? "今月の目標に対する現在の達成状況・週次ペース（クレカ変動・手元現金・無駄遣い）をペンしろうと一緒に見直し、今月の目標と週次メモを更新します（来月の目標には統合されません）。"
+        : "今月の目標の達成度と1ヶ月の実績（収支・カード明細・無駄遣い・来月の特別支出予定）を振り返り、今月の総括と来月の節約目標を確定します。";
+    }
+    if (el.btnAiChatStart) {
+      el.btnAiChatStart.textContent = isWeekly ? "🐧 週次チェックを始める" : "🐧 月末振り返りを始める";
+    }
+    if (el.btnAiChatFinalize) {
+      el.btnAiChatFinalize.textContent = isWeekly
+        ? "✍️ この内容で週次状況＆今月の目標を更新する"
+        : "✍️ この内容で月末振り返り＆来月の目標を確定する";
+    }
+    if (el.aiChatInput) {
+      el.aiChatInput.placeholder = isWeekly
+        ? "ペンしろうの質問に答える（例：〇〇は仕事用で必要だった、今月残りはコンビニ週2回までに抑える等）"
+        : "ペンしろうの質問に答える（例：〇〇は仕事用で必要だった、来月はコンビニ減らす等）";
+    }
+    if (aiChatMessages.length === 0 && el.aiChatMessages) {
+      el.aiChatMessages.innerHTML = isWeekly
+        ? `<div class="ai-chat-empty">「週次チェックを始める」を押すと、ペンしろうが今月の目標と週次進捗をチェックして質問するでござる！</div>`
+        : `<div class="ai-chat-empty">「月末振り返りを始める」を押すと、ペンしろうが今月の家計と目標達成度をチェックして質問するでござる！</div>`;
+    }
+  };
+
+  const buildAiContext = (month, chatScope = getSelectedAiChatScope()) => {
     const monthlyRecord = records.find((r) => r.month === month) || null;
     const prevMonth = getPrevMonthString(month);
     const prevMonthlyRecord = prevMonth ? records.find((r) => r.month === prevMonth) || null : null;
     const dailySummary = buildDailySummary(month);
     const report = aiReports.find((r) => r.month === month) || null;
+    const cardItems = Array.isArray(report?.card_items) ? report.card_items : [];
+    const currentMonthGoal = window.KakeiboLogic.resolveCurrentMonthGoal(aiReports, month);
+    const weeklyDaily = window.KakeiboLogic.summarizeWeeklyDaily(dailyRecords, month);
+    const weeklyCard = window.KakeiboLogic.summarizeWeeklyCard(cardItems, fixedCostMasters, month);
+    const cardBreakdown = window.KakeiboLogic.calcCardFixedVsVariable(cardItems, fixedCostMasters);
+    const today = getTodayString();
+    const [yNum, mNum] = String(month || "").split("-").map(Number);
+    const totalDays = yNum && mNum ? new Date(yNum, mNum, 0).getDate() : 30;
+    const isCurrentMonth = today.slice(0, 7) === month;
+    const elapsedDays = isCurrentMonth ? Math.min(totalDays, Math.max(1, parseInt(today.slice(8, 10), 10) || 1)) : totalDays;
+    const remainingDays = Math.max(0, totalDays - elapsedDays);
+
     const upcomingSpecialEvents = specialEvents
       .filter((ev) => ev.target_month >= month)
       .slice(0, 10)
@@ -1916,14 +2090,34 @@
 
     return {
       month,
+      chatScope,
+      today,
+      monthProgress: {
+        isCurrentMonth,
+        totalDays,
+        elapsedDays,
+        remainingDays,
+        elapsedPercent: Math.round((elapsedDays / totalDays) * 100),
+      },
+      currentMonthGoal,
+      nextMonthGoal: String(report?.next_month_goal || "").trim(),
+      previousSummary: String(report?.analysis_summary || "").trim(),
       monthlyRecord,
       prevMonthlyRecord,
       dailySummary,
+      weeklyDaily,
+      weeklyCard,
+      cardBudgetStatus: {
+        cardLimit: BUDGET.cardLimit,
+        variableTotal: cardBreakdown.variableTotal,
+        fixedTotal: cardBreakdown.fixedTotal,
+        remaining: BUDGET.cardLimit - cardBreakdown.variableTotal,
+      },
       cardTotals: {
         rakuten: report?.rakuten_total || 0,
         paypay: report?.paypay_total || 0,
       },
-      cardItems: Array.isArray(report?.card_items) ? report.card_items : [],
+      cardItems,
       fixedCostMasters,
       fixedCostSummary: window.KakeiboLogic.summarizeFixedCostMasters(fixedCostMasters),
       accountRules: window.KakeiboLogic.ACCOUNT_RULES,
@@ -1937,13 +2131,13 @@
     el.btnAiChatSend.disabled = !hasStarted;
     el.btnAiChatFinalize.disabled = !hasStarted;
     el.btnAiChatStart.hidden = hasStarted;
+    updateAiChatModeUI();
 
-    el.aiChatMessages.innerHTML = "";
     if (!hasStarted) {
-      el.aiChatMessages.innerHTML = `<div class="ai-chat-empty">「作戦会議を始める」を押すと、ペンしろうが今月の家計をチェックして質問するでござる！</div>`;
       return;
     }
 
+    el.aiChatMessages.innerHTML = "";
     aiChatMessages.forEach((msg) => {
       const row = document.createElement("div");
       row.className = `ai-chat-bubble-row ${msg.role}`;
@@ -1993,15 +2187,21 @@
   const handleStartAiChat = async () => {
     if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます。");
     const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    const chatScope = getSelectedAiChatScope();
     aiChatMonth = month;
     aiChatMessages = [];
-    setAiChatBusy(true, "ペンしろうが家計簿を読み込み中である...少々待つのだ！");
+    setAiChatBusy(
+      true,
+      chatScope === "weekly"
+        ? "ペンしろうが今月の目標と週次進捗を読み込み中である...少々待つのだ！"
+        : "ペンしろうが家計簿を読み込み中である...少々待つのだ！"
+    );
 
     try {
-      const context = buildAiContext(month);
+      const context = buildAiContext(month, chatScope);
       const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
       const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-        body: { mode: "chat", month, messages: [], context, customPrompt },
+        body: { mode: "chat", chatScope, month, messages: [], context, customPrompt },
       });
       if (error) throw new Error(await extractEdgeError(error));
       if (data?.error) throw new Error(data.error);
@@ -2025,16 +2225,17 @@
     if (!text) return;
 
     const month = aiChatMonth || el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    const chatScope = getSelectedAiChatScope();
     aiChatMessages.push({ role: "user", text });
     el.aiChatInput.value = "";
     renderAiChat();
     setAiChatBusy(true, "ペンしろうが考え中である...");
 
     try {
-      const context = buildAiContext(month);
+      const context = buildAiContext(month, chatScope);
       const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
       const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-        body: { mode: "chat", month, messages: aiChatMessages, context, customPrompt },
+        body: { mode: "chat", chatScope, month, messages: aiChatMessages, context, customPrompt },
       });
       if (error) throw new Error(await extractEdgeError(error));
       if (data?.error) throw new Error(data.error);
@@ -2054,21 +2255,44 @@
   const handleFinalizeAiChat = async () => {
     if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます。");
     const month = aiChatMonth || el.aiTargetMonth.value || getTodayString().slice(0, 7);
-    setAiChatBusy(true, "ペンしろうが最終まとめと来月の目標を清書中でござる...");
+    const chatScope = getSelectedAiChatScope();
+    const isWeekly = chatScope === "weekly";
+    setAiChatBusy(
+      true,
+      isWeekly
+        ? "ペンしろうが週次状況と今月の目標を清書中でござる..."
+        : "ペンしろうが最終まとめと来月の目標を清書中でござる..."
+    );
 
     try {
-      const context = buildAiContext(month);
+      const context = buildAiContext(month, chatScope);
       const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
       const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-        body: { mode: "finalize", month, messages: aiChatMessages, context, customPrompt },
+        body: { mode: "finalize", chatScope, month, messages: aiChatMessages, context, customPrompt },
       });
       if (error) throw new Error(await extractEdgeError(error));
       if (data?.error) throw new Error(data.error);
 
+      if (isWeekly && data?.result?.current_month_goal) {
+        const missingCol = Boolean(data.currentGoalColumnMissing);
+        if (missingCol) dbMissingCurrentGoalColumn = true;
+        writeLocalCurrentMonthGoal(month, String(data.result.current_month_goal), missingCol);
+      }
+
       await loadCloudData();
       renderAll();
-      setAiChatBusy(false, `振り返りと来月の目標を保存したでござる！（${(data.usage?.total_tokens || 0).toLocaleString("ja-JP")} トークン）`);
-      showToast(`${month} の振り返りと来月の目標を保存しました`);
+      const tokenText = (data.usage?.total_tokens || 0).toLocaleString("ja-JP");
+      if (isWeekly) {
+        setAiChatBusy(false, `週次状況と今月の目標を更新したでござる！（来月の目標はそのまま保持・${tokenText} トークン）`);
+        showToast(
+          data?.currentGoalColumnMissing
+            ? `${month} の今月の目標を更新しました（ブラウザ内一時保存中・他端末同期は supabase_v5_setup.sql を実行してください）`
+            : `${month} の週次状況と今月の目標を更新しました`
+        );
+      } else {
+        setAiChatBusy(false, `月末振り返りと来月の目標を保存したでござる！（${tokenText} トークン）`);
+        showToast(`${month} の月末振り返りと来月の目標を保存しました`);
+      }
     } catch (err) {
       setAiChatBusy(false, `エラー: ${err.message}`);
       alert(`確定保存に失敗しました: ${err.message}`);
@@ -2427,8 +2651,24 @@
     el.dailyFilterMonth.value = currentYm;
     el.aiTargetMonth.value = currentYm;
     el.eventMonth.value = currentYm;
+    setAiChatScope(window.KakeiboLogic.resolveDefaultChatScope(currentYm, getTodayString()));
 
     el.tabBtns.forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+    if (el.btnCockpitWeeklyReview) {
+      el.btnCockpitWeeklyReview.addEventListener("click", () => {
+        const nowYm = getTodayString().slice(0, 7);
+        el.aiTargetMonth.value = nowYm;
+        editingCardItemIndex = -1;
+        pendingNewCardItem = null;
+        setAiChatScope("weekly");
+        switchTab("ai");
+        renderAiSection();
+        resetAiChat();
+        if (el.aiChatCard) {
+          el.aiChatCard.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
     el.analysisYear.addEventListener("change", renderDashboard);
     el.analysisMonth.addEventListener("change", renderBudgetAndDonuts);
     el.btnCloseDrilldown.addEventListener("click", () => {
@@ -2440,6 +2680,7 @@
     el.aiTargetMonth.addEventListener("change", () => {
       editingCardItemIndex = -1;
       pendingNewCardItem = null;
+      setAiChatScope(window.KakeiboLogic.resolveDefaultChatScope(el.aiTargetMonth.value, getTodayString()));
       renderAiSection();
       resetAiChat();
     });
@@ -2510,6 +2751,15 @@
     };
     el.btnClearRakutenItems.addEventListener("click", () => clearCardItems("楽天カード"));
     el.btnClearPaypayItems.addEventListener("click", () => clearCardItems("PayPayカード"));
+    document.querySelectorAll('input[name="ai-chat-scope"]').forEach((rad) => {
+      rad.addEventListener("change", () => {
+        if (aiChatMessages.length > 0) {
+          resetAiChat();
+        } else {
+          updateAiChatModeUI();
+        }
+      });
+    });
     el.btnAiChatStart.addEventListener("click", handleStartAiChat);
     el.btnAiChatSend.addEventListener("click", handleSendAiChat);
     el.btnAiChatFinalize.addEventListener("click", handleFinalizeAiChat);
@@ -2529,12 +2779,15 @@
         paypay_total: existing?.paypay_total || 0,
         card_items: existing?.card_items || [],
         analysis_summary: el.aiAnalysisSummary.value.trim(),
+        current_month_goal: el.aiCurrentGoal ? el.aiCurrentGoal.value.trim() : (existing?.current_month_goal || ""),
         next_month_goal: el.aiNextGoal.value.trim(),
         updated_at: new Date().toISOString(),
       };
+      let savedWithCurrentGoal = true;
       if (isCloudMode) {
-        const { error } = await supabaseClient.from("ai_reports").upsert({ user_id: currentUser.id, ...reportObj }, { onConflict: "user_id,month" });
+        const { error, includeCurrentGoal } = await upsertAiReportCloudSafe(reportObj);
         if (error) return alert(`保存に失敗しました: ${error.message}`);
+        savedWithCurrentGoal = includeCurrentGoal;
         await loadCloudData();
       } else {
         const idx = aiReports.findIndex((r) => r.month === month);
@@ -2542,8 +2795,12 @@
         else aiReports.push(reportObj);
         saveLocalData();
       }
-      renderAiSection();
-      showToast(`${month} の分析・目標を保存しました`);
+      renderAll();
+      if (isCloudMode && !savedWithCurrentGoal) {
+        showToast(`${month} の振り返り・目標を保存しました（今月の目標はブラウザ内一時保存中・他端末同期は supabase_v5_setup.sql を実行してください）`);
+      } else {
+        showToast(`${month} の振り返り・目標を保存しました`);
+      }
     });
 
     const applyCardTotalsToEntry = (useNextMonth = false) => {

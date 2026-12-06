@@ -379,5 +379,88 @@ test("summarizeWeeklyCard: クレカ明細を第1〜5週の変動費・固定費
   assert.equal(res.totalFixed, 3865);
 });
 
+test("resolveCurrentMonthGoal: 当月の今月目標を最優先し、未設定時は先月の来月目標を引き継ぎ、当月の来月目標は混ぜない", () => {
+  // 1. 先月の next_month_goal が今月の目標に自動引き継ぎされる
+  const inherited = logic.resolveCurrentMonthGoal(
+    [
+      { month: "2026-11", next_month_goal: "12月はコンビニ週2回まで" },
+      { month: "2026-12", next_month_goal: "1月は外食1万円以内" },
+    ],
+    "2026-12"
+  );
+  assert.deepEqual(inherited, {
+    goal: "12月はコンビニ週2回まで",
+    source: "prev_month_next_goal",
+    sourceMonth: "2026-11",
+  });
+
+  // 2. 当月の current_month_goal を週次見直しで更新すると最優先で返り、来月目標と混ざらない
+  const updated = logic.resolveCurrentMonthGoal(
+    [
+      { month: "2026-11", next_month_goal: "12月はコンビニ週2回まで" },
+      { month: "2026-12", current_month_goal: "12月残り2週間はカフェ0回・変動費残り1万円以内", next_month_goal: "1月は外食1万円以内" },
+    ],
+    "2026-12"
+  );
+  assert.deepEqual(updated, {
+    goal: "12月残り2週間はカフェ0回・変動費残り1万円以内",
+    source: "current_month",
+    sourceMonth: "2026-12",
+  });
+
+  // 3. 先月が空で当月に next_month_goal のみある場合、当月の来月目標を今月の目標に混ぜない
+  const noMix = logic.resolveCurrentMonthGoal(
+    [{ month: "2026-12", next_month_goal: "1月は外食1万円以内" }],
+    "2026-12"
+  );
+  assert.deepEqual(noMix, {
+    goal: "",
+    source: "none",
+    sourceMonth: "",
+  });
+});
+
+test("resolveDefaultChatScope: 今月24日までは週次チェック、25日以降や過去月は月末振り返りをデフォルトにする", () => {
+  assert.equal(logic.resolveDefaultChatScope("2026-12", "2026-12-06"), "weekly");
+  assert.equal(logic.resolveDefaultChatScope("2026-12", "2026-12-24"), "weekly");
+  assert.equal(logic.resolveDefaultChatScope("2026-12", "2026-12-25"), "monthly");
+  assert.equal(logic.resolveDefaultChatScope("2026-11", "2026-12-06"), "monthly");
+});
+
+test("resolveAiReportUpsertFallback: current_month_goal 列未作成時のみリトライする", () => {
+  const missing = logic.resolveAiReportUpsertFallback(
+    "Could not find the 'current_month_goal' column of 'ai_reports' in the schema cache",
+    { includeCurrentGoal: true }
+  );
+  assert.deepEqual(missing, { shouldRetry: true, includeCurrentGoal: false });
+
+  const alreadyOff = logic.resolveAiReportUpsertFallback(
+    "Could not find the 'current_month_goal' column of 'ai_reports' in the schema cache",
+    { includeCurrentGoal: false }
+  );
+  assert.equal(alreadyOff.shouldRetry, false);
+
+  const other = logic.resolveAiReportUpsertFallback("permission denied", { includeCurrentGoal: true });
+  assert.equal(other.shouldRetry, false);
+});
+
+test("週次チェック＆今月目標分離の契約チェック: AIコンテキストとEdge Functionが週次/月末を分離していること", () => {
+  const appJs = fs.readFileSync(path.join(rootDir, "app.js"), "utf8");
+  const fnCode = fs.readFileSync(path.join(rootDir, "supabase/functions/analyze-kakeibo/index.ts"), "utf8");
+
+  // app.js の AIコンテキストに今月の目標と週次進捗が渡されていること
+  assert.match(appJs, /currentMonthGoal/);
+  assert.match(appJs, /weeklyDaily/);
+  assert.match(appJs, /weeklyCard/);
+  assert.match(appJs, /cardBudgetStatus/);
+  assert.match(appJs, /monthProgress/);
+
+  // Edge Function が chatScope === "weekly" を分岐し、週次確定時に next_month_goal を保持して current_month_goal を更新すること
+  assert.match(fnCode, /chatScope === "weekly"/);
+  assert.match(fnCode, /current_month_goal/);
+  assert.match(fnCode, /isWeeklyScope\s*\?\s*String\(existingReport\?\.next_month_goal/);
+});
+
+
 
 

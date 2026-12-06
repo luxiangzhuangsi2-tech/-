@@ -7,13 +7,13 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>長期家計分析・資産推移Webアプリ</title>
-  <link rel="stylesheet" href="style.css?v=20261206-1">
+  <link rel="stylesheet" href="style.css?v=20261206-2">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- Supabase 接続設定 -->
-  <script src="config.js?v=20261206-1"></script>
+  <script src="config.js?v=20261206-2"></script>
 </head>
 <body>
   <!-- ヘッダー -->
@@ -90,7 +90,10 @@
           </div>
           <div class="cockpit-top-grid">
             <div class="cockpit-goal-box">
-              <div class="cockpit-sub-label">📌 今月の節約目標（先月AIと決定）</div>
+              <div class="cockpit-goal-header">
+                <div class="cockpit-sub-label">📌 今月の節約目標 <span class="goal-source-badge" id="cockpit-goal-source"></span></div>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-cockpit-weekly-review">🐧 週次で見直す</button>
+              </div>
               <div class="cockpit-goal-text" id="cockpit-goal-text">まだ目標が設定されていません（AI分析タブで設定できます）</div>
             </div>
             <div class="cockpit-remain-box" id="cockpit-remain-box"></div>
@@ -552,34 +555,44 @@
         </div>
 
         <!-- ペンしろうとの振り返りチャット -->
-        <div class="card">
+        <div class="card" id="ai-chat-card">
           <div class="card-header">
             <h3>🐧 ペンしろうと作戦会議チャット（週次チェック＆月末振り返り）</h3>
             <button type="button" class="btn btn-sm btn-outline" id="btn-ai-chat-reset">最初からやり直す</button>
           </div>
-          <p class="help-text" style="margin-bottom: 12px;">
-            侍になりたい子どもペンギン「ペンしろう」が、今月の収支・カード明細・無駄遣い額＆メモ・来月の予定を見て質問します。月の途中の週次相談や、月末に2〜3往復擦り合わせて「確定する」を押す振り返り・目標作成に使えます。
+          <div class="ai-chat-scope-bar" role="radiogroup" aria-label="作戦会議モード">
+            <label class="ai-chat-scope-option">
+              <input type="radio" name="ai-chat-scope" value="weekly" checked>
+              <span>📅 週次チェック（今月の目標の進捗確認＆今月の目標見直し）</span>
+            </label>
+            <label class="ai-chat-scope-option">
+              <input type="radio" name="ai-chat-scope" value="monthly">
+              <span>🏁 月末振り返り（今月の総括＆来月の目標策定）</span>
+            </label>
+          </div>
+          <p class="help-text" id="ai-chat-mode-desc" style="margin-bottom: 12px;">
+            今月の目標に対する現在の達成状況・週次ペース（クレカ変動・手元現金・無駄遣い）をペンしろうと一緒に見直し、今月の目標と週次メモを更新します（来月の目標には統合されません）。
           </p>
           <div id="ai-chat-messages" class="ai-chat-messages">
-            <div class="ai-chat-empty">「作戦会議を始める」を押すと、ペンしろうが今月の家計をチェックして質問するでござる！</div>
+            <div class="ai-chat-empty">「週次チェックを始める」を押すと、ペンしろうが今月の目標と進捗をチェックして質問するでござる！</div>
           </div>
           <div class="ai-chat-controls">
             <div class="ai-chat-input-row">
-              <textarea id="ai-chat-input" rows="2" placeholder="ペンしろうの質問に答える（例：〇〇は仕事用で必要だった、来月はコンビニ減らす等）" disabled></textarea>
+              <textarea id="ai-chat-input" rows="2" placeholder="ペンしろうの質問に答える（例：〇〇は仕事用で必要だった、今月残りはコンビニ週2回までに抑える等）" disabled></textarea>
               <button type="button" class="btn btn-primary" id="btn-ai-chat-send" disabled>送信</button>
             </div>
             <div class="form-actions" style="margin-top: 10px;">
-              <button type="button" class="btn btn-outline" id="btn-ai-chat-start">🐧 作戦会議を始める</button>
-              <button type="button" class="btn btn-primary" id="btn-ai-chat-finalize" disabled>✍️ この内容で振り返り＆来月の目標を確定する</button>
+              <button type="button" class="btn btn-outline" id="btn-ai-chat-start">🐧 週次チェックを始める</button>
+              <button type="button" class="btn btn-primary" id="btn-ai-chat-finalize" disabled>✍️ この内容で週次状況＆今月の目標を更新する</button>
             </div>
             <p id="ai-chat-status" class="help-text" style="margin-top: 8px;"></p>
           </div>
         </div>
 
-        <!-- AI分析結果＆来月の目標 -->
+        <!-- AI分析結果＆今月・来月の目標 -->
         <div class="card">
           <div class="card-header">
-            <h3>💡 今月の振り返り＆来月の目標（<span id="ai-report-month-label">-</span>）</h3>
+            <h3>💡 振り返り＆目標管理（<span id="ai-report-month-label">-</span>）</h3>
             <div class="header-actions-inline">
               <button type="button" class="btn btn-sm btn-outline" id="btn-apply-card-totals" hidden>同月の月次入力へ反映</button>
               <button type="button" class="btn btn-sm btn-primary" id="btn-apply-card-totals-next" hidden>翌月（引落月）へ反映</button>
@@ -597,15 +610,22 @@
           </div>
           <div id="ai-card-breakdown-hint" class="entry-daily-hint" style="margin-bottom: 12px;"></div>
           <div class="form-group">
-            <label for="ai-analysis-summary">今月の振り返り（AI分析）</label>
-            <textarea id="ai-analysis-summary" rows="4" placeholder="ペンしろうチャットで「確定する」を押すとここに振り返りが保存されます（直接入力・編集も可能）。"></textarea>
+            <label for="ai-current-goal">📌 今月の節約目標（週次見直し対象・トップ画面に表示） <span class="goal-source-badge" id="ai-current-goal-source"></span></label>
+            <textarea id="ai-current-goal" rows="3" placeholder="先月の「来月の目標」が自動引き継ぎされます。週次チェックで確定・編集すると「今月の目標」として更新され、来月の目標とは分離して管理されます。"></textarea>
+            <p class="help-text" id="ai-current-goal-sync-notice" hidden style="margin-top:6px;color:#b45309;">
+              ⚠️ Supabase の <code>ai_reports</code> に <code>current_month_goal</code> 列が未作成のため、今月の目標はこのブラウザ内に一時保存されています。他端末にも同期するには Supabase の SQL Editor で <code>supabase_v5_setup.sql</code> を実行してください。
+            </p>
           </div>
           <div class="form-group">
-            <label for="ai-next-goal">来月の節約目標</label>
-            <textarea id="ai-next-goal" rows="3" placeholder="ペンしろうチャットで決めた来月の目標が保存されます（トップ画面の最上部にも表示されます）。"></textarea>
+            <label for="ai-analysis-summary">📝 今月の振り返り・週次進捗メモ（AI分析）</label>
+            <textarea id="ai-analysis-summary" rows="4" placeholder="ペンしろうチャットで「更新／確定する」を押すとここに進捗メモ・振り返りが保存されます（直接入力・編集も可能）。"></textarea>
+          </div>
+          <div class="form-group">
+            <label for="ai-next-goal">🚀 来月の節約目標（月末振り返りで確定・翌月の「今月の目標」へ自動引継）</label>
+            <textarea id="ai-next-goal" rows="3" placeholder="月末振り返りチャットで決めた来月の目標が保存されます（週次チェックでは上書きされません）。"></textarea>
           </div>
           <div class="form-actions">
-            <button type="button" class="btn btn-primary" id="btn-save-ai-report">分析・目標を保存する</button>
+            <button type="button" class="btn btn-primary" id="btn-save-ai-report">振り返り・目標を保存する</button>
           </div>
         </div>
 
@@ -921,7 +941,7 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="kakeibo-logic.js?v=20261206-1"></script>
-  <script src="app.js?v=20261206-1"></script>
+  <script src="kakeibo-logic.js?v=20261206-2"></script>
+  <script src="app.js?v=20261206-2"></script>
 </body>
 </html>
