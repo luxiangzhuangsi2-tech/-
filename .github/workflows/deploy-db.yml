@@ -42,4 +42,4 @@ jobs:
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: DBマイグレーションを反映
-        run: supabase db push
+        run: supabase db push --remote
