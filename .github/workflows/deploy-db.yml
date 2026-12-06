@@ -51,4 +51,4 @@ jobs:
           print(url)
           ')
 
-          supabase db push --remote="$SAFE_DB_URL"
+          supabase db push --remote="$SAFE_DB_URL" --yes
