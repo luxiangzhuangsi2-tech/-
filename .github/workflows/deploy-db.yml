@@ -36,4 +36,19 @@ jobs:
             echo "エラー: GitHub Secrets に SUPABASE_DB_URL（Session pooler の接続URL）が設定されていません。"
             exit 1
           fi
-          supabase db push --db-url "$SUPABASE_DB_URL"
+
+          # パスワードに @ や # などの記号が含まれていても URL 解析が壊れないよう自動エンコードする
+          SAFE_DB_URL=$(python3 -c '
+          import os, urllib.parse
+          url = os.environ["SUPABASE_DB_URL"].strip()
+          if "://" in url and "@" in url:
+              scheme, rest = url.split("://", 1)
+              userinfo, hostpart = rest.rsplit("@", 1)
+              if ":" in userinfo:
+                  user, pwd = userinfo.split(":", 1)
+                  pwd_encoded = urllib.parse.quote(urllib.parse.unquote(pwd), safe="")
+                  url = f"{scheme}://{user}:{pwd_encoded}@{hostpart}"
+          print(url)
+          ')
+
+          supabase db push --remote="$SAFE_DB_URL"
