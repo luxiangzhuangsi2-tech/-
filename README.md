@@ -20,4 +20,5 @@
 - 自動デプロイ・自動テスト：
   - `.github/workflows/e2e-test.yml`：`main` ブランチへのプッシュ時（GitHub Pages 公開時）および PR 時に単体テスト（`npm test`）と Playwright E2Eテスト（`npm run test:e2e`）を自動実行
   - `.github/workflows/deploy-functions.yml`：テスト合格後に Supabase Edge Function を自動デプロイ
+- 変更時のテスト見直しルール：コード変更ごとの E2E テスト要否チェックを `AGENTS.md` に定義済み
 - セキュリティ：`.env` は `.gitignore` で除外済み、`GEMINI_API_KEY` は Supabase Secrets に保管

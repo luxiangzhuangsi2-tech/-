@@ -12,6 +12,7 @@ on:
     paths:
       - "supabase/functions/**"
       - ".github/workflows/deploy-functions.yml"
+      - ".github/workflows/e2e-test.yml"
   workflow_dispatch: # GitHub の Actions 画面から手動実行も可能にする
 
 jobs:
