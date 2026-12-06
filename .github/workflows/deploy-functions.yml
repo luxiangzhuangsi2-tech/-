@@ -15,7 +15,11 @@ on:
   workflow_dispatch: # GitHub の Actions 画面から手動実行も可能にする
 
 jobs:
+  test:
+    uses: ./.github/workflows/e2e-test.yml
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
 
     steps:

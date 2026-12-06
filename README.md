@@ -17,5 +17,7 @@
 - フロントエンド：`index.html` / `style.css` / `app.js` / `config.js`（GitHub Pages 公開）
 - バックエンド（DB / 認証 / AI中継）：Supabase（`monthly_records`, `daily_records`, `ai_reports`, `ai_usage_logs`, `special_events`）
 - Edge Function：`supabase/functions/analyze-kakeibo/index.ts`（Gemini API 呼び出し・自動フォールバック・直接DB保存）
-- 自動デプロイ：`.github/workflows/deploy-functions.yml`（`main` ブランチへのプッシュで GitHub Pages と Edge Function を自動更新）
+- 自動デプロイ・自動テスト：
+  - `.github/workflows/e2e-test.yml`：`main` ブランチへのプッシュ時（GitHub Pages 公開時）および PR 時に単体テスト（`npm test`）と Playwright E2Eテスト（`npm run test:e2e`）を自動実行
+  - `.github/workflows/deploy-functions.yml`：テスト合格後に Supabase Edge Function を自動デプロイ
 - セキュリティ：`.env` は `.gitignore` で除外済み、`GEMINI_API_KEY` は Supabase Secrets に保管

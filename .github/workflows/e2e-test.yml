@@ -1,0 +1,51 @@
+# ============================================================================
+# 自動テスト（単体テスト＋Playwright E2Eテスト）用 GitHub Actions ワークフロー
+# main ブランチへのプッシュ時（GitHub Pages デプロイ時）・PR時・他ワークフローから実行されます
+# ============================================================================
+
+name: Run Tests (Unit & E2E)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  e2e:
+    name: 単体テスト & Playwright E2Eテスト
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: リポジトリのコードを取得
+        uses: actions/checkout@v4
+
+      - name: Node.js をセットアップ
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: 依存パッケージをインストール
+        run: npm ci
+
+      - name: Playwright 用 Chromium をインストール
+        run: npx playwright install --with-deps chromium
+
+      - name: 単体テストを実行
+        run: npm test
+
+      - name: E2Eテストを実行
+        run: npm run test:e2e
+
+      - name: 失敗時のテストレポートを保存
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
