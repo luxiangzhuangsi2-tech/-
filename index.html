@@ -7,13 +7,13 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>長期家計分析・資産推移Webアプリ</title>
-  <link rel="stylesheet" href="style.css?v=20261129-11">
+  <link rel="stylesheet" href="style.css?v=20261206-1">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- Supabase 接続設定 -->
-  <script src="config.js?v=20261129-11"></script>
+  <script src="config.js?v=20261206-1"></script>
 </head>
 <body>
   <!-- ヘッダー -->
@@ -144,6 +144,7 @@
             </div>
           </div>
           <div id="budget-diagnosis-box" class="budget-diagnosis-grid"></div>
+          <div id="dashboard-daily-events-box" class="dash-context-strip"></div>
           <div class="charts-grid" style="margin-top: 16px; margin-bottom: 0;">
             <div>
               <h4 class="sub-chart-title">支出の内訳（月次確定）</h4>
@@ -224,14 +225,14 @@
             <div class="kpi-sub" id="daily-kpi-pace">1日あたり目安: -</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">記録件数 / 無駄遣い回数</div>
-            <div class="kpi-value" id="daily-kpi-count">0件</div>
-            <div class="kpi-sub" id="daily-kpi-waste-count">無駄遣いあり: 0回</div>
+            <div class="kpi-label">表示月の無駄遣い合計額</div>
+            <div class="kpi-value expense" id="daily-kpi-waste-amount">¥0</div>
+            <div class="kpi-sub" id="daily-kpi-waste-ratio">現金利用の 0.0% ／ 無駄遣い 0回</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">無駄遣いなし率</div>
+            <div class="kpi-label">記録件数 / 無駄遣いなし率</div>
             <div class="kpi-value income" id="daily-kpi-clean-rate">100.0%</div>
-            <div class="kpi-sub">無駄遣い「なし」の割合</div>
+            <div class="kpi-sub" id="daily-kpi-count">記録 0件（無駄遣いあり: 0回）</div>
           </div>
         </div>
 
@@ -239,7 +240,10 @@
         <div class="card">
           <div class="card-header">
             <h2 id="daily-form-title">今日の記録を追加</h2>
-            <button type="button" class="btn btn-sm btn-outline" id="btn-daily-reset">新規入力に戻す</button>
+            <div class="header-actions-inline">
+              <button type="button" class="btn btn-sm btn-outline" id="btn-daily-nomoney">✨ 今日を¥0（無駄遣いなし）で記録</button>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-daily-reset">新規入力に戻す</button>
+            </div>
           </div>
           <form id="daily-form">
             <input type="hidden" id="daily-edit-id" value="">
@@ -265,6 +269,11 @@
                   </label>
                 </div>
               </div>
+              <div class="form-group" id="daily-waste-amount-group">
+                <label for="daily-waste-amount">無駄遣い額（円）</label>
+                <input type="number" id="daily-waste-amount" min="0" step="1" value="0" placeholder="例: 350">
+                <small class="help-text">※ 無駄遣い「あり」の時の金額（現金以外も記録可）</small>
+              </div>
             </div>
             <div class="form-group">
               <label for="daily-memo">メモ（買ったもの・気づきなど）</label>
@@ -280,7 +289,13 @@
         <div class="card">
           <div class="card-header">
             <h2>日次記録一覧</h2>
-            <span class="record-count" id="daily-record-count">0件</span>
+            <div class="header-actions-inline" style="align-items: center;">
+              <label class="filter-check">
+                <input type="checkbox" id="daily-filter-waste-only">
+                <span>無駄遣いありのみ表示</span>
+              </label>
+              <span class="record-count" id="daily-record-count">0件</span>
+            </div>
           </div>
           <div class="table-responsive">
             <table class="data-table" id="daily-list-table">
@@ -289,6 +304,7 @@
                   <th>日付</th>
                   <th class="num">現金利用額</th>
                   <th>無駄遣い</th>
+                  <th class="num">無駄遣い額</th>
                   <th>メモ</th>
                   <th>操作</th>
                 </tr>
@@ -308,6 +324,7 @@
             <div class="card-header">
               <h2 id="form-title">月次確定データ入力</h2>
               <div class="header-actions-inline">
+                <button type="button" class="btn btn-sm btn-outline" id="btn-copy-prev-month">📋 前月データをコピー</button>
                 <button type="button" class="btn btn-sm btn-outline" id="btn-copy-fixed-masters">📋 固定費マスタからコピー</button>
                 <button type="button" class="btn btn-sm btn-outline" id="btn-reset-form">新規入力に切替</button>
               </div>
@@ -318,6 +335,7 @@
                 <label for="input-month">対象年月（YYYY-MM） <span class="required">*</span></label>
                 <input type="month" id="input-month" required>
                 <small class="help-text">※ 25日給料・27日引落・月初家計10万を基準にその月の確定収支として入力します。</small>
+                <div id="entry-daily-hint" class="entry-daily-hint"></div>
               </div>
 
               <!-- リアルタイム自動計算バー -->
@@ -476,10 +494,20 @@
           <div class="form-group" style="margin-bottom: 12px;">
             <label for="ai-card-type">対象カード（登録時の指定）</label>
             <select id="ai-card-type" style="padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.95rem; background: #fff;">
-              <option value="auto">自動判定（画像内のロゴや店名からAIが判別）</option>
+              <option value="auto">自動判定（楽天・PayPay・その他カードをロゴや店名からAIが判別）</option>
               <option value="rakuten">楽天カード（PayPay分を残して楽天だけ更新）</option>
               <option value="paypay">PayPayカード（楽天分を残してPayPayだけ更新）</option>
             </select>
+          </div>
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label for="ai-custom-prompt">AIへの追加指示・クレカ対応プロンプト（任意・自動保存）</label>
+            <div class="prompt-presets" id="ai-prompt-presets">
+              <button type="button" class="btn btn-sm btn-outline preset-btn" data-preset="strict">🔍 請求額と明細を厳密照合</button>
+              <button type="button" class="btn btn-sm btn-outline preset-btn" data-preset="sub">📱 固定費・サブスクを洗い出し</button>
+              <button type="button" class="btn btn-sm btn-outline preset-btn" data-preset="coach">🔥 無駄遣い額を厳しく指摘</button>
+              <button type="button" class="btn btn-sm btn-outline preset-btn" data-preset="olive">💳 三井住友(Olive)等も抽出</button>
+            </div>
+            <textarea id="ai-custom-prompt" rows="2" placeholder="例: コンビニ利用はすべて「食費」ではなく「外食・カフェ」に分類して。三井住友カードも抽出して。"></textarea>
           </div>
           <div class="ai-upload-area">
             <input type="file" id="ai-image-input" accept="image/*" multiple hidden>
@@ -487,7 +515,8 @@
             <button type="button" class="btn btn-sm btn-outline" id="btn-ai-clear-images" hidden>画像をクリア</button>
           </div>
           <div id="ai-image-preview" class="ai-image-preview"></div>
-          <div class="form-actions" style="margin-top: 14px;">
+          <div class="form-actions" style="margin-top: 14px; gap: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-outline" id="btn-copy-ai-prompt">📋 手動AI用プロンプトをコピー</button>
             <button type="button" class="btn btn-primary" id="btn-run-ai-analysis">📷 スクショから明細を読み取る</button>
           </div>
           <p id="ai-status-msg" class="help-text" style="margin-top: 8px;"></p>
@@ -594,6 +623,28 @@
                 </tr>
               </thead>
               <tbody id="ai-paypay-items-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" id="ai-other-card-box" hidden>
+          <div class="card-header">
+            <h3>💳 その他カード利用明細</h3>
+            <span class="record-count" id="ai-other-items-count">0件</span>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>日付</th>
+                  <th>カード</th>
+                  <th>利用店名・内容</th>
+                  <th>カテゴリ</th>
+                  <th class="num">金額</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="ai-other-items-tbody"></tbody>
             </table>
           </div>
         </div>
@@ -837,7 +888,7 @@
   <!-- トースト通知 -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="kakeibo-logic.js?v=20261130-3"></script>
-  <script src="app.js?v=20261130-3"></script>
+  <script src="kakeibo-logic.js?v=20261206-1"></script>
+  <script src="app.js?v=20261206-1"></script>
 </body>
 </html>

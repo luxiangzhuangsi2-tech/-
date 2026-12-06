@@ -938,3 +938,60 @@ body {
     width: 100%;
   }
 }
+
+/* 追加UI（日次・月次連携・プリセット・フィルタ） */
+.dash-context-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.context-pill {
+  background: #f8fafc;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 0.84rem;
+}
+
+.context-pill strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--text-main);
+}
+
+.entry-daily-hint {
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: #1e3a8a;
+}
+
+.entry-daily-hint:empty {
+  display: none;
+}
+
+.filter-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.prompt-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.preset-btn {
+  font-size: 0.76rem;
+  padding: 4px 8px;
+}

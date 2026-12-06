@@ -14,7 +14,16 @@
     fixedMasters: "kakeibo_fixed_cost_masters_v1",
     spotMemos: "kakeibo_spot_memos_v1",
     nisaBalances: "kakeibo_nisa_balances_v1",
+    wasteAmounts: "kakeibo_waste_amounts_v1",
+    customPrompt: "kakeibo_ai_custom_prompt_v1",
     initFlag: "kakeibo_initialized_v1",
+  };
+
+  const AI_PROMPT_PRESETS = {
+    strict: "画像内の「請求予定額」「利用合計」と各明細の合計が一致するか厳密に照合し、ポイント充当や返金のマイナス明細も漏らさず抽出してください。",
+    sub: "カード明細の中から毎月の固定費・サブスクリプション（通信費・動画・音楽・クラウド等）を特定し、見直し候補を分析コメントに挙げてください。",
+    coach: "今月の無駄遣い合計額・回数とカード明細を厳しくチェックし、来月確実に削れる項目を3つ具体的に指摘してください。",
+    olive: "三井住友カード（Olive）やdカード・JCBなど楽天・PayPay以外のカード明細も、カード名・店名・金額を正確に抽出してください。",
   };
 
   // 家計管理の基準値
@@ -83,6 +92,7 @@
     kpiLatestMonth: $("kpi-latest-month"),
     kpiLatestNisa: $("kpi-latest-nisa"),
     budgetDiagnosisBox: $("budget-diagnosis-box"),
+    dashboardDailyEventsBox: $("dashboard-daily-events-box"),
     categoryDrilldownBox: $("category-drilldown-box"),
     drilldownTitle: $("drilldown-title"),
     drilldownTbody: $("drilldown-tbody"),
@@ -91,18 +101,23 @@
 
     // 毎日の記録
     dailyFilterMonth: $("daily-filter-month"),
+    dailyFilterWasteOnly: $("daily-filter-waste-only"),
     dailyKpiCash: $("daily-kpi-cash"),
     dailyKpiCashSub: $("daily-kpi-cash-sub"),
     dailyKpiPace: $("daily-kpi-pace"),
+    dailyKpiWasteAmount: $("daily-kpi-waste-amount"),
+    dailyKpiWasteRatio: $("daily-kpi-waste-ratio"),
     dailyKpiCount: $("daily-kpi-count"),
-    dailyKpiWasteCount: $("daily-kpi-waste-count"),
     dailyKpiCleanRate: $("daily-kpi-clean-rate"),
     dailyFormTitle: $("daily-form-title"),
     dailyForm: $("daily-form"),
     dailyEditId: $("daily-edit-id"),
     dailyDate: $("daily-date"),
     dailyCash: $("daily-cash"),
+    dailyWasteAmount: $("daily-waste-amount"),
+    dailyWasteAmountGroup: $("daily-waste-amount-group"),
     dailyMemo: $("daily-memo"),
+    btnDailyNomoney: $("btn-daily-nomoney"),
     btnDailyReset: $("btn-daily-reset"),
     dailyRecordCount: $("daily-record-count"),
     dailyListTbody: $("daily-list-tbody"),
@@ -112,9 +127,11 @@
     recordCount: $("record-count"),
     form: $("monthly-form"),
     formTitle: $("form-title"),
+    btnCopyPrevMonth: $("btn-copy-prev-month"),
     btnCopyFixedMasters: $("btn-copy-fixed-masters"),
     btnResetForm: $("btn-reset-form"),
     inputMonth: $("input-month"),
+    entryDailyHint: $("entry-daily-hint"),
     inSalary: $("in-salary"),
     inTransport: $("in-transport"),
     inOther: $("in-other"),
@@ -139,10 +156,13 @@
     // AI分析・明細・ログ
     aiTargetMonth: $("ai-target-month"),
     aiCardType: $("ai-card-type"),
+    aiCustomPrompt: $("ai-custom-prompt"),
+    aiPromptPresets: $("ai-prompt-presets"),
     aiImageInput: $("ai-image-input"),
     btnAiSelectImages: $("btn-ai-select-images"),
     btnAiClearImages: $("btn-ai-clear-images"),
     aiImagePreview: $("ai-image-preview"),
+    btnCopyAiPrompt: $("btn-copy-ai-prompt"),
     btnRunAiAnalysis: $("btn-run-ai-analysis"),
     aiStatusMsg: $("ai-status-msg"),
     aiChatMessages: $("ai-chat-messages"),
@@ -163,6 +183,9 @@
     aiRakutenItemsTbody: $("ai-rakuten-items-tbody"),
     aiPaypayItemsCount: $("ai-paypay-items-count"),
     aiPaypayItemsTbody: $("ai-paypay-items-tbody"),
+    aiOtherCardBox: $("ai-other-card-box"),
+    aiOtherItemsCount: $("ai-other-items-count"),
+    aiOtherItemsTbody: $("ai-other-items-tbody"),
     btnAddRakutenItem: $("btn-add-rakuten-item"),
     btnAddPaypayItem: $("btn-add-paypay-item"),
     btnClearRakutenItems: $("btn-clear-rakuten-items"),
@@ -414,14 +437,38 @@
     return row;
   };
 
-  const dbRowToDaily = (row) => ({
-    id: row.id,
-    date: row.date,
-    cashAmount: row.cash_amount ?? 0,
-    isWasteful: Boolean(row.is_wasteful),
-    memo: row.memo || "",
-    updatedAt: row.updated_at || new Date().toISOString(),
-  });
+  const readLocalWasteMap = () => {
+    try {
+      const m = JSON.parse(localStorage.getItem(STORAGE_KEYS.wasteAmounts) || "{}");
+      return m && typeof m === "object" ? m : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeLocalWasteAmount = (id, amount) => {
+    if (!id) return;
+    const map = readLocalWasteMap();
+    const val = toNonNegativeInt(amount);
+    if (val > 0) map[id] = val;
+    else delete map[id];
+    localStorage.setItem(STORAGE_KEYS.wasteAmounts, JSON.stringify(map));
+  };
+
+  const dbRowToDaily = (row) => {
+    const localMap = readLocalWasteMap();
+    const dbWaste = row.waste_amount;
+    const wasteAmount = dbWaste !== undefined && dbWaste !== null ? toNonNegativeInt(dbWaste) : toNonNegativeInt(localMap[row.id]);
+    return {
+      id: row.id,
+      date: row.date,
+      cashAmount: row.cash_amount ?? 0,
+      isWasteful: Boolean(row.is_wasteful) || wasteAmount > 0,
+      wasteAmount,
+      memo: row.memo || "",
+      updatedAt: row.updated_at || new Date().toISOString(),
+    };
+  };
 
   const sortAllRecords = () => {
     records.sort((a, b) => a.month.localeCompare(b.month));
@@ -600,6 +647,26 @@
         el.budgetDiagnosisBox.appendChild(div);
       });
     }
+
+    // 選択月の毎日記録サマリー＆直近特別支出予定をダッシュボードに表示
+    const monthDaily = dailyRecords.filter((d) => d.date.startsWith(targetMonth));
+    const dCash = monthDaily.reduce((s, d) => s + (d.cashAmount || 0), 0);
+    const dWasteAmt = monthDaily.reduce((s, d) => s + (d.wasteAmount || 0), 0);
+    const dWasteCnt = monthDaily.filter((d) => d.isWasteful || (d.wasteAmount || 0) > 0).length;
+    const upcomingEvents = specialEvents.filter((ev) => ev.target_month >= targetMonth).slice(0, 3);
+    const evText = upcomingEvents.length
+      ? upcomingEvents.map((ev) => `${ev.target_month} ${ev.title} (${formatYen(ev.estimated_amount)})`).join(" / ")
+      : "予定なし";
+    el.dashboardDailyEventsBox.innerHTML = `
+      <div class="context-pill">
+        <strong>📅 ${targetMonth} の毎日記録</strong>
+        現金利用 ${formatYen(dCash)}（${monthDaily.length}件）／ 無駄遣い <span class="expense">${formatYen(dWasteAmt)}</span>（${dWasteCnt}回）
+      </div>
+      <div class="context-pill">
+        <strong>📌 直近の年払い・特別支出予定</strong>
+        ${evText}
+      </div>
+    `;
 
     // 支出内訳ドーナツ
     const expData = rec
@@ -819,7 +886,10 @@
     const filterMonth = el.dailyFilterMonth.value || getTodayString().slice(0, 7);
     const filtered = dailyRecords.filter((r) => r.date.startsWith(filterMonth));
     const sumCash = filtered.reduce((s, r) => s + (r.cashAmount || 0), 0);
-    const wasteCount = filtered.filter((r) => r.isWasteful).length;
+    const wasteList = filtered.filter((r) => r.isWasteful || (r.wasteAmount || 0) > 0);
+    const wasteCount = wasteList.length;
+    const wasteTotal = filtered.reduce((s, r) => s + (r.wasteAmount || 0), 0);
+    const wasteRatio = sumCash > 0 ? ((wasteTotal / sumCash) * 100).toFixed(1) : "0.0";
     const cleanRate = filtered.length ? (((filtered.length - wasteCount) / filtered.length) * 100).toFixed(1) : "100.0";
     const diffBudget = BUDGET.householdCash - sumCash;
 
@@ -838,25 +908,32 @@
       ? `今月あと${remainingDays}日 ／ 1日あたり残り目安 ${formatYen(dailyPace)}`
       : `月間平均目安: 1日 ${formatYen(Math.floor(BUDGET.householdCash / daysInMonth))}`;
 
-    el.dailyKpiCount.textContent = `${filtered.length}件`;
-    el.dailyKpiWasteCount.textContent = `無駄遣いあり: ${wasteCount}回`;
+    el.dailyKpiWasteAmount.textContent = formatYen(wasteTotal);
+    el.dailyKpiWasteRatio.textContent = `現金利用の ${wasteRatio}% ／ 無駄遣い ${wasteCount}回`;
     el.dailyKpiCleanRate.textContent = `${cleanRate}%`;
-    el.dailyRecordCount.textContent = `${filtered.length}件`;
+    el.dailyKpiCount.textContent = `記録 ${filtered.length}件（無駄遣いあり: ${wasteCount}回）`;
+
+    const displayList = el.dailyFilterWasteOnly?.checked ? wasteList : filtered;
+    el.dailyRecordCount.textContent = `${displayList.length}件`;
     el.dailyListTbody.innerHTML = "";
 
-    if (filtered.length === 0) {
-      el.dailyListTbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#64748b;">${filterMonth} の記録はまだありません</td></tr>`;
+    if (displayList.length === 0) {
+      el.dailyListTbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#64748b;">${filterMonth} の該当記録はまだありません</td></tr>`;
       return;
     }
 
-    filtered.forEach((rec) => {
+    displayList.forEach((rec) => {
       const tr = document.createElement("tr");
       appendCell(tr, rec.date).innerHTML = `<strong>${rec.date}</strong>`;
       appendCell(tr, formatYen(rec.cashAmount), "num expense");
 
+      const isWaste = rec.isWasteful || (rec.wasteAmount || 0) > 0;
       const wasteTd = document.createElement("td");
-      wasteTd.innerHTML = `<span class="badge-waste ${rec.isWasteful ? "ng" : "ok"}">${rec.isWasteful ? "あり" : "なし"}</span>`;
+      wasteTd.innerHTML = `<span class="badge-waste ${isWaste ? "ng" : "ok"}">${isWaste ? "あり" : "なし"}</span>`;
       tr.appendChild(wasteTd);
+
+      const wasteAmt = rec.wasteAmount || 0;
+      appendCell(tr, wasteAmt > 0 ? formatYen(wasteAmt) : "-", `num ${wasteAmt > 0 ? "expense" : ""}`);
 
       appendCell(tr, rec.memo || "-", "memo-cell");
 
@@ -868,8 +945,9 @@
         el.dailyEditId.value = rec.id;
         el.dailyDate.value = rec.date;
         el.dailyCash.value = rec.cashAmount;
+        el.dailyWasteAmount.value = rec.wasteAmount ?? 0;
         el.dailyMemo.value = rec.memo || "";
-        const rad = document.querySelector(`input[name="daily-waste"][value="${rec.isWasteful}"]`);
+        const rad = document.querySelector(`input[name="daily-waste"][value="${Boolean(rec.isWasteful)}"]`);
         if (rad) rad.checked = true;
         el.dailyFormTitle.textContent = `日次記録の編集（${rec.date}）`;
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -881,9 +959,12 @@
           const { error } = await supabaseClient.from("daily_records").delete().eq("id", rec.id);
           if (error) return alert(`削除に失敗しました: ${error.message}`);
         }
+        writeLocalWasteAmount(rec.id, 0);
         dailyRecords = dailyRecords.filter((r) => r.id !== rec.id);
         if (!isCloudMode) saveLocalData();
         renderDailySection();
+        renderDashboard();
+        renderEntryDailyHint();
         showToast("日次記録を削除しました");
       };
       wrap.append(editBtn, delBtn);
@@ -898,10 +979,71 @@
     el.dailyEditId.value = "";
     el.dailyDate.value = getTodayString();
     el.dailyCash.value = 0;
+    el.dailyWasteAmount.value = 0;
     el.dailyMemo.value = "";
     const noWaste = document.querySelector('input[name="daily-waste"][value="false"]');
     if (noWaste) noWaste.checked = true;
     el.dailyFormTitle.textContent = "今日の記録を追加";
+  };
+
+  const saveDailyRecordPayload = async ({ editId, date, cashAmount, isWasteful, wasteAmount, memo }) => {
+    const updatedAt = new Date().toISOString();
+    if (isCloudMode) {
+      const baseFields = { date, cash_amount: cashAmount, is_wasteful: isWasteful, memo, updated_at: updatedAt };
+      const fullFields = { ...baseFields, waste_amount: wasteAmount };
+      if (editId) {
+        let { data, error } = await supabaseClient.from("daily_records").update(fullFields).eq("id", editId).select().single();
+        if (error && error.message.includes("waste_amount")) {
+          const fb = await supabaseClient.from("daily_records").update(baseFields).eq("id", editId).select().single();
+          data = fb.data;
+          error = fb.error;
+          if (!error && wasteAmount > 0) {
+            showToast("基本データを保存しました（無駄遣い額のクラウド保存には supabase_v4_setup.sql の実行が必要です）");
+          }
+        }
+        if (error) return alert(`更新に失敗しました: ${error.message}`);
+        writeLocalWasteAmount(editId, wasteAmount);
+        const idx = dailyRecords.findIndex((r) => r.id === editId);
+        if (idx >= 0) dailyRecords[idx] = { ...dbRowToDaily(data), wasteAmount };
+      } else {
+        let { data, error } = await supabaseClient
+          .from("daily_records")
+          .insert({ user_id: currentUser.id, ...fullFields })
+          .select()
+          .single();
+        if (error && error.message.includes("waste_amount")) {
+          const fb = await supabaseClient
+            .from("daily_records")
+            .insert({ user_id: currentUser.id, ...baseFields })
+            .select()
+            .single();
+          data = fb.data;
+          error = fb.error;
+          if (!error && wasteAmount > 0) {
+            showToast("基本データを保存しました（無駄遣い額のクラウド保存には supabase_v4_setup.sql の実行が必要です）");
+          }
+        }
+        if (error) return alert(`保存に失敗しました: ${error.message}`);
+        writeLocalWasteAmount(data.id, wasteAmount);
+        dailyRecords.unshift({ ...dbRowToDaily(data), wasteAmount });
+      }
+    } else {
+      if (editId) {
+        const idx = dailyRecords.findIndex((r) => r.id === editId);
+        if (idx >= 0) dailyRecords[idx] = { id: editId, date, cashAmount, isWasteful, wasteAmount, memo, updatedAt };
+      } else {
+        dailyRecords.unshift({ id: generateId(), date, cashAmount, isWasteful, wasteAmount, memo, updatedAt });
+      }
+      saveLocalData();
+    }
+
+    sortAllRecords();
+    el.dailyFilterMonth.value = date.slice(0, 7);
+    resetDailyForm();
+    renderDailySection();
+    renderDashboard();
+    renderEntryDailyHint();
+    showToast(`${date} の記録を保存しました`);
   };
 
   const handleDailySubmit = async (e) => {
@@ -911,45 +1053,24 @@
 
     const editId = el.dailyEditId.value;
     const cashAmount = toNonNegativeInt(el.dailyCash.value);
-    const isWasteful = document.querySelector('input[name="daily-waste"]:checked')?.value === "true";
+    const wasteAmount = toNonNegativeInt(el.dailyWasteAmount.value);
+    const radioVal = document.querySelector('input[name="daily-waste"]:checked')?.value === "true";
+    const isWasteful = radioVal || wasteAmount > 0;
     const memo = el.dailyMemo.value.trim();
-    const updatedAt = new Date().toISOString();
 
-    if (isCloudMode) {
-      if (editId) {
-        const { data, error } = await supabaseClient
-          .from("daily_records")
-          .update({ date, cash_amount: cashAmount, is_wasteful: isWasteful, memo, updated_at: updatedAt })
-          .eq("id", editId)
-          .select()
-          .single();
-        if (error) return alert(`更新に失敗しました: ${error.message}`);
-        const idx = dailyRecords.findIndex((r) => r.id === editId);
-        if (idx >= 0) dailyRecords[idx] = dbRowToDaily(data);
-      } else {
-        const { data, error } = await supabaseClient
-          .from("daily_records")
-          .insert({ user_id: currentUser.id, date, cash_amount: cashAmount, is_wasteful: isWasteful, memo, updated_at: updatedAt })
-          .select()
-          .single();
-        if (error) return alert(`保存に失敗しました: ${error.message}`);
-        dailyRecords.unshift(dbRowToDaily(data));
-      }
-    } else {
-      if (editId) {
-        const idx = dailyRecords.findIndex((r) => r.id === editId);
-        if (idx >= 0) dailyRecords[idx] = { id: editId, date, cashAmount, isWasteful, memo, updatedAt };
-      } else {
-        dailyRecords.unshift({ id: generateId(), date, cashAmount, isWasteful, memo, updatedAt });
-      }
-      saveLocalData();
-    }
+    await saveDailyRecordPayload({ editId, date, cashAmount, isWasteful, wasteAmount, memo });
+  };
 
-    sortAllRecords();
-    el.dailyFilterMonth.value = date.slice(0, 7);
-    resetDailyForm();
-    renderDailySection();
-    showToast(`${date} の記録を保存しました`);
+  const handleDailyNoMoney = async () => {
+    const today = getTodayString();
+    await saveDailyRecordPayload({
+      editId: "",
+      date: today,
+      cashAmount: 0,
+      isWasteful: false,
+      wasteAmount: 0,
+      memo: "ノーマネーデー",
+    });
   };
 
   // ========================================================================
@@ -977,6 +1098,48 @@
     el.liveAssets.textContent = formatYen(assets);
   };
 
+  const renderEntryDailyHint = () => {
+    if (!el.entryDailyHint) return;
+    const month = el.inputMonth.value;
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      el.entryDailyHint.textContent = "";
+      return;
+    }
+    const list = dailyRecords.filter((d) => d.date.startsWith(month));
+    if (list.length === 0) {
+      el.entryDailyHint.textContent = `📅 ${month} の毎日記録はまだありません。`;
+      return;
+    }
+    const cash = list.reduce((s, d) => s + (d.cashAmount || 0), 0);
+    const waste = list.reduce((s, d) => s + (d.wasteAmount || 0), 0);
+    const wasteCnt = list.filter((d) => d.isWasteful || (d.wasteAmount || 0) > 0).length;
+    el.entryDailyHint.textContent = `📅 ${month} の毎日記録参考：現金利用計 ${formatYen(cash)}（${list.length}件）／ 無駄遣い計 ${formatYen(waste)}（${wasteCnt}回）`;
+  };
+
+  const handleCopyPrevMonth = () => {
+    const targetMonth = el.inputMonth.value;
+    const prevCandidates = records.filter((r) => !targetMonth || r.month < targetMonth);
+    const src = prevCandidates.length ? prevCandidates[prevCandidates.length - 1] : records[records.length - 1];
+    if (!src) return showToast("コピー元の月次データがまだありません");
+
+    el.inSalary.value = src.income?.salary ?? 0;
+    el.inTransport.value = src.income?.transport ?? 0;
+    el.inOther.value = src.income?.other ?? 0;
+    el.outHousehold.value = src.expense?.household ?? BUDGET.householdCash;
+    el.outScholarship.value = src.expense?.scholarship ?? 0;
+    el.outRakuten.value = src.expense?.rakutenCard ?? 0;
+    el.outPaypay.value = src.expense?.paypayCard ?? 0;
+    el.outSpot.value = src.expense?.spot ?? 0;
+    el.outSpotMemo.value = src.expense?.spotMemo || "";
+    el.balSmbc.value = src.balances?.smbc ?? 0;
+    el.balResona.value = src.balances?.resona ?? 0;
+    el.balRakuten.value = src.balances?.rakuten ?? 0;
+    el.balNisaPrincipal.value = src.balances?.nisaPrincipal ?? 0;
+    el.balNisa.value = src.balances?.nisaBalance ?? 0;
+    updateLiveSummary();
+    showToast(`${src.month} の数値をコピーしました（金額を確認して保存してください）`);
+  };
+
   const resetForm = () => {
     el.form.reset();
     el.inputMonth.value = getTodayString().slice(0, 7);
@@ -988,6 +1151,7 @@
     el.inputMemo.value = "";
     el.formTitle.textContent = "月次確定データ入力";
     updateLiveSummary();
+    renderEntryDailyHint();
   };
 
   const copyFixedMastersToForm = () => {
@@ -1339,6 +1503,40 @@
     renderCardTable(el.aiRakutenItemsTbody, el.aiRakutenItemsCount, "楽天カード", "楽天カード");
     renderCardTable(el.aiPaypayItemsTbody, el.aiPaypayItemsCount, "PayPayカード", "PayPayカード");
 
+    // 楽天・PayPay以外のその他カード明細も表示（消えないようにする）
+    const otherIndexed = items
+      .map((it, idx) => ({ item: it, origIndex: idx }))
+      .filter(({ item }) => {
+        const c = window.KakeiboLogic.normalizeCardName(item.card);
+        return c !== "楽天カード" && c !== "PayPayカード";
+      });
+    el.aiOtherCardBox.hidden = otherIndexed.length === 0;
+    el.aiOtherItemsCount.textContent = `${otherIndexed.length}件`;
+    el.aiOtherItemsTbody.innerHTML = "";
+    otherIndexed.forEach(({ item: it, origIndex }) => {
+      const tr = document.createElement("tr");
+      appendCell(tr, it.date || "-");
+      appendCell(tr, it.card || "その他");
+      appendCell(tr, it.merchant || "-");
+      appendCell(tr, it.category || "-");
+      const amt = toSignedInt(it.amount);
+      appendCell(tr, formatYen(amt), `num ${amt < 0 ? "income" : "expense"}`);
+      const tdAct = document.createElement("td");
+      tdAct.className = "table-actions";
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      btnDel.className = "btn btn-sm btn-danger-outline";
+      btnDel.textContent = "削除";
+      btnDel.addEventListener("click", async () => {
+        if (!confirm(`「${it.merchant || "この明細"}（${formatYen(amt)}）」を削除しますか？`)) return;
+        const nextItems = items.filter((_, idx) => idx !== origIndex);
+        await saveAiCardItems(targetMonth, nextItems, "明細を削除し、合計を再計算しました");
+      });
+      tdAct.appendChild(btnDel);
+      tr.appendChild(tdAct);
+      el.aiOtherItemsTbody.appendChild(tr);
+    });
+
     const currentYm = getTodayString().slice(0, 7);
     const monthLogs = aiUsageLogs.filter((l) => (l.created_at || "").startsWith(currentYm));
     const sumTokens = monthLogs.reduce((s, l) => s + (Number(l.total_tokens) || 0), 0);
@@ -1422,21 +1620,65 @@
     el.btnAiClearImages.hidden = true;
   };
 
+  const buildDailySummary = (month) => {
+    const monthDaily = dailyRecords.filter((d) => d.date.startsWith(month));
+    return {
+      count: monthDaily.length,
+      cashTotal: monthDaily.reduce((s, d) => s + (d.cashAmount || 0), 0),
+      wasteCount: monthDaily.filter((d) => d.isWasteful || (d.wasteAmount || 0) > 0).length,
+      wasteTotal: monthDaily.reduce((s, d) => s + (d.wasteAmount || 0), 0),
+      items: monthDaily.slice(0, 31).map((d) => ({
+        date: d.date,
+        cash: d.cashAmount,
+        waste: d.isWasteful,
+        wasteAmount: d.wasteAmount || 0,
+        memo: d.memo,
+      })),
+    };
+  };
+
+  const handleCopyAiPrompt = async () => {
+    const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
+    const monthlyRecord = records.find((r) => r.month === month) || null;
+    const dailySummary = buildDailySummary(month);
+    const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
+    const promptText = [
+      `あなたは節約と家計管理をサポートする優秀な家計アナリストです。`,
+      `添付する ${month} のクレジットカード明細スクリーンショット画像と、以下の家計データを読み取り、分析してください。`,
+      ``,
+      `【家計の基準予算】`,
+      `- 想定手取り: ${formatYen(BUDGET.incomeTarget)} / 固定生活費基準: ${formatYen(BUDGET.fixedBase)} / カード通常枠: ${formatYen(BUDGET.cardLimit)}`,
+      `- 対象月(${month})の月次確定データ: ${JSON.stringify(monthlyRecord)}`,
+      `- 対象月(${month})の毎日記録サマリー: ${JSON.stringify(dailySummary)}`,
+      ``,
+      `【クレカ明細の抽出ルール】`,
+      `- 楽天カード・PayPayカード・その他カード（三井住友/Olive等）を判別し、日付・利用店名・カテゴリ・金額を抽出`,
+      `- キャンセル・返金・ポイント充当などは必ずマイナス値（例: -1500）で計算`,
+      `- 小計・合計行は明細に含めず、請求予定額との整合性を確認`,
+      `- 最後に「今月の振り返り（3〜5行）」と「来月の具体的な節約目標（2〜3行）」を提案してください`,
+      customPrompt ? `\n【追加の指示】\n${customPrompt}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    try {
+      await navigator.clipboard.writeText(promptText);
+      showToast(`${month} の手動AI用プロンプトをコピーしました`);
+    } catch {
+      alert("クリップボードへのコピーに失敗しました。ブラウザの権限を確認してください。");
+    }
+  };
+
   const handleRunAiAnalysis = async () => {
-    if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます。");
+    if (!isCloudMode || !supabaseClient) return alert("AI機能は Supabase ログイン時に利用できます（手動コピーボタンならローカルでも使えます）。");
     if (selectedAiImages.length === 0) {
       alert("読み取る明細スクリーンショットを選択してください。\n（画像なしでの振り返り・目標作成は下の「ペンしろうチャット」をご利用ください）");
       return;
     }
     const month = el.aiTargetMonth.value || getTodayString().slice(0, 7);
     const monthlyRecord = records.find((r) => r.month === month) || null;
-    const monthDaily = dailyRecords.filter((d) => d.date.startsWith(month));
-    const dailySummary = {
-      count: monthDaily.length,
-      cashTotal: monthDaily.reduce((s, d) => s + (d.cashAmount || 0), 0),
-      wasteCount: monthDaily.filter((d) => d.isWasteful).length,
-      items: monthDaily.slice(0, 31).map((d) => ({ date: d.date, cash: d.cashAmount, waste: d.isWasteful, memo: d.memo })),
-    };
+    const dailySummary = buildDailySummary(month);
+    const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
 
     el.btnRunAiAnalysis.disabled = true;
     el.aiStatusMsg.textContent = "Gemini AI が明細画像を読み取り中である...少々待つのだ！";
@@ -1455,6 +1697,7 @@
             month,
             cardHint,
             append: i > 0,
+            customPrompt,
             images: [{ mimeType: img.mimeType, base64: img.base64 }],
             monthlyRecord,
             dailySummary,
@@ -1516,13 +1759,7 @@
     const monthlyRecord = records.find((r) => r.month === month) || null;
     const prevMonth = getPrevMonthString(month);
     const prevMonthlyRecord = prevMonth ? records.find((r) => r.month === prevMonth) || null : null;
-    const monthDaily = dailyRecords.filter((d) => d.date.startsWith(month));
-    const dailySummary = {
-      count: monthDaily.length,
-      cashTotal: monthDaily.reduce((s, d) => s + (d.cashAmount || 0), 0),
-      wasteCount: monthDaily.filter((d) => d.isWasteful).length,
-      items: monthDaily.slice(0, 31).map((d) => ({ date: d.date, cash: d.cashAmount, waste: d.isWasteful, memo: d.memo })),
-    };
+    const dailySummary = buildDailySummary(month);
     const report = aiReports.find((r) => r.month === month) || null;
     const upcomingSpecialEvents = specialEvents
       .filter((ev) => ev.target_month >= month)
@@ -1614,8 +1851,9 @@
 
     try {
       const context = buildAiContext(month);
+      const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
       const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-        body: { mode: "chat", month, messages: [], context },
+        body: { mode: "chat", month, messages: [], context, customPrompt },
       });
       if (error) throw new Error(await extractEdgeError(error));
       if (data?.error) throw new Error(data.error);
@@ -1646,8 +1884,9 @@
 
     try {
       const context = buildAiContext(month);
+      const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
       const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-        body: { mode: "chat", month, messages: aiChatMessages, context },
+        body: { mode: "chat", month, messages: aiChatMessages, context, customPrompt },
       });
       if (error) throw new Error(await extractEdgeError(error));
       if (data?.error) throw new Error(data.error);
@@ -1671,8 +1910,9 @@
 
     try {
       const context = buildAiContext(month);
+      const customPrompt = el.aiCustomPrompt ? el.aiCustomPrompt.value.trim() : "";
       const { data, error } = await supabaseClient.functions.invoke("analyze-kakeibo", {
-        body: { mode: "finalize", month, messages: aiChatMessages, context },
+        body: { mode: "finalize", month, messages: aiChatMessages, context, customPrompt },
       });
       if (error) throw new Error(await extractEdgeError(error));
       if (data?.error) throw new Error(data.error);
@@ -1897,6 +2137,7 @@
     renderAiSection();
     renderFixedMasters();
     renderSpecialEvents();
+    renderEntryDailyHint();
   };
 
   const handleExportJson = () => {
@@ -1954,16 +2195,23 @@
               date: d.date,
               cash_amount: toNonNegativeInt(d.cashAmount),
               is_wasteful: Boolean(d.isWasteful),
+              waste_amount: toNonNegativeInt(d.wasteAmount),
               memo: d.memo || "",
               updated_at: d.updatedAt || new Date().toISOString(),
             }));
-            const { error } = await supabaseClient.from("daily_records").insert(rows);
+            let { error } = await supabaseClient.from("daily_records").insert(rows);
+            if (error && error.message.includes("waste_amount")) {
+              const baseRows = rows.map(({ waste_amount, ...rest }) => rest);
+              const fb = await supabaseClient.from("daily_records").insert(baseRows);
+              error = fb.error;
+            }
             if (error) throw new Error(error.message);
           }
           await loadCloudData();
         } else {
           records = importedMonthly;
-          dailyRecords = importedDaily.map((d) => ({ ...d, id: d.id || generateId() }));
+          dailyRecords = importedDaily.map((d) => ({ ...d, id: d.id || generateId(), wasteAmount: toNonNegativeInt(d.wasteAmount) }));
+          if (Array.isArray(parsed.aiReports)) aiReports = parsed.aiReports;
           if (Array.isArray(parsed.specialEvents)) specialEvents = parsed.specialEvents;
           if (Array.isArray(parsed.fixedCostMasters)) fixedCostMasters = parsed.fixedCostMasters;
           saveLocalData();
@@ -2022,6 +2270,11 @@
       ? "現在 Supabase（クラウドDB）と自動同期中です。JSONバックアップ保存・復元も可能です。"
       : "入力データはブラウザ内（localStorage）にのみ保存されます。定期的なJSONバックアップをおすすめします。";
 
+    const savedPrompt = localStorage.getItem(STORAGE_KEYS.customPrompt);
+    if (savedPrompt && el.aiCustomPrompt) {
+      el.aiCustomPrompt.value = savedPrompt;
+    }
+
     const currentYm = getTodayString().slice(0, 7);
     el.dailyFilterMonth.value = currentYm;
     el.aiTargetMonth.value = currentYm;
@@ -2034,6 +2287,8 @@
       el.categoryDrilldownBox.hidden = true;
     });
     el.dailyFilterMonth.addEventListener("change", renderDailySection);
+    el.dailyFilterWasteOnly.addEventListener("change", renderDailySection);
+    el.inputMonth.addEventListener("change", renderEntryDailyHint);
     el.aiTargetMonth.addEventListener("change", () => {
       editingCardItemIndex = -1;
       pendingNewCardItem = null;
@@ -2046,14 +2301,42 @@
     );
 
     el.form.addEventListener("submit", handleFormSubmit);
+    el.btnCopyPrevMonth.addEventListener("click", handleCopyPrevMonth);
     el.btnCopyFixedMasters.addEventListener("click", copyFixedMastersToForm);
     el.btnResetForm.addEventListener("click", resetForm);
     el.dailyForm.addEventListener("submit", handleDailySubmit);
+    el.btnDailyNomoney.addEventListener("click", handleDailyNoMoney);
     el.btnDailyReset.addEventListener("click", resetDailyForm);
+    document.querySelectorAll('input[name="daily-waste"]').forEach((rad) => {
+      rad.addEventListener("change", () => {
+        if (rad.value === "true" && rad.checked && toNonNegativeInt(el.dailyWasteAmount.value) === 0) {
+          el.dailyWasteAmount.focus();
+        } else if (rad.value === "false" && rad.checked) {
+          el.dailyWasteAmount.value = 0;
+        }
+      });
+    });
     el.fixedMasterForm.addEventListener("submit", handleFixedMasterSubmit);
     el.btnFixedMasterCancel.addEventListener("click", resetFixedMasterForm);
     el.btnResetFixedMasters.addEventListener("click", handleResetFixedMasters);
     el.specialEventForm.addEventListener("submit", handleSpecialEventSubmit);
+
+    el.aiCustomPrompt.addEventListener("input", () => {
+      localStorage.setItem(STORAGE_KEYS.customPrompt, el.aiCustomPrompt.value);
+    });
+    el.aiPromptPresets.addEventListener("click", (e) => {
+      const btn = e.target.closest(".preset-btn");
+      if (!btn) return;
+      const text = AI_PROMPT_PRESETS[btn.dataset.preset];
+      if (!text) return;
+      const cur = el.aiCustomPrompt.value.trim();
+      if (!cur.includes(text)) {
+        el.aiCustomPrompt.value = cur ? `${cur}\n${text}` : text;
+        localStorage.setItem(STORAGE_KEYS.customPrompt, el.aiCustomPrompt.value);
+      }
+      showToast("AI指示プリセットを追加しました");
+    });
+    el.btnCopyAiPrompt.addEventListener("click", handleCopyAiPrompt);
 
     el.btnAiSelectImages.addEventListener("click", () => el.aiImageInput.click());
     el.aiImageInput.addEventListener("change", handleAiImageSelect);
