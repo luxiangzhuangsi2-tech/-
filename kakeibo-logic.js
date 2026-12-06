@@ -388,6 +388,136 @@
     };
   };
 
+  const getNextMonthString = (ym) => {
+    if (!/^\d{4}-\d{2}$/.test(String(ym || ""))) return "";
+    const [y, m] = String(ym).split("-").map(Number);
+    const d = new Date(y, m, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  };
+
+  const summarizeWeeklyDaily = (dailyRecords, targetMonth) => {
+    const list = Array.isArray(dailyRecords)
+      ? dailyRecords.filter((r) => String(r?.date || "").startsWith(String(targetMonth || "")))
+      : [];
+    const weeks = [
+      { week: 1, label: "第1週 (1-7日)", cashTotal: 0, wasteTotal: 0, count: 0, wasteCount: 0 },
+      { week: 2, label: "第2週 (8-14日)", cashTotal: 0, wasteTotal: 0, count: 0, wasteCount: 0 },
+      { week: 3, label: "第3週 (15-21日)", cashTotal: 0, wasteTotal: 0, count: 0, wasteCount: 0 },
+      { week: 4, label: "第4週 (22-28日)", cashTotal: 0, wasteTotal: 0, count: 0, wasteCount: 0 },
+      { week: 5, label: "第5週 (29-31日)", cashTotal: 0, wasteTotal: 0, count: 0, wasteCount: 0 },
+    ];
+    let totalCash = 0;
+    let totalWaste = 0;
+    for (const r of list) {
+      const day = parseInt(String(r.date).slice(8, 10), 10);
+      if (!Number.isFinite(day) || day < 1 || day > 31) continue;
+      const wIdx = Math.min(4, Math.floor((day - 1) / 7));
+      const cash = Math.max(0, toSignedInt(r.cashAmount));
+      const waste = Math.max(0, toSignedInt(r.wasteAmount));
+      weeks[wIdx].cashTotal += cash;
+      weeks[wIdx].wasteTotal += waste;
+      weeks[wIdx].count += 1;
+      if (r.isWasteful || waste > 0) weeks[wIdx].wasteCount += 1;
+      totalCash += cash;
+      totalWaste += waste;
+    }
+    return { weeks, totalCash, totalWaste, totalCount: list.length };
+  };
+
+  const calcCardFixedVsVariable = (cardItems, fixedCostMasters = []) => {
+    const items = Array.isArray(cardItems) ? cardItems : [];
+    const masters = Array.isArray(fixedCostMasters) ? fixedCostMasters : [];
+    const cardMasterKeywords = masters
+      .filter((m) => {
+        const pm = String(m?.payment_method || m?.paymentMethod || "").toLowerCase();
+        const cat = String(m?.category_group || m?.categoryGroup || "");
+        return pm.includes("カード") || pm.includes("paypay") || pm.includes("楽天") || cat === "別枠（スポット年払い）";
+      })
+      .map((m) => String(m?.name || "").trim().toLowerCase())
+      .filter((n) => n.length >= 2);
+
+    let fixedTotal = 0;
+    let variableTotal = 0;
+    let fixedItemsCount = 0;
+    let variableItemsCount = 0;
+
+    for (const raw of items) {
+      const amt = toSignedInt(raw?.amount);
+      const cat = String(raw?.category || "").toLowerCase();
+      const merchant = String(raw?.merchant || "").toLowerCase();
+      const isFixedCategory = cat.includes("固定費") || cat.includes("サブスク");
+      const matchesMaster = cardMasterKeywords.some((kw) => merchant.includes(kw));
+
+      if (isFixedCategory || matchesMaster) {
+        fixedTotal += amt;
+        fixedItemsCount += 1;
+      } else {
+        variableTotal += amt;
+        variableItemsCount += 1;
+      }
+    }
+
+    return {
+      total: fixedTotal + variableTotal,
+      fixedTotal,
+      variableTotal,
+      fixedItemsCount,
+      variableItemsCount,
+    };
+  };
+
+  const summarizeWeeklyCard = (cardItems, fixedCostMasters = [], targetMonth = "") => {
+    const items = Array.isArray(cardItems) ? cardItems : [];
+    const masters = Array.isArray(fixedCostMasters) ? fixedCostMasters : [];
+    const cardMasterKeywords = masters
+      .filter((m) => {
+        const pm = String(m?.payment_method || m?.paymentMethod || "").toLowerCase();
+        const cat = String(m?.category_group || m?.categoryGroup || "");
+        return pm.includes("カード") || pm.includes("paypay") || pm.includes("楽天") || cat === "別枠（スポット年払い）";
+      })
+      .map((m) => String(m?.name || "").trim().toLowerCase())
+      .filter((n) => n.length >= 2);
+
+    const weeks = [
+      { week: 1, variableTotal: 0, fixedTotal: 0, count: 0 },
+      { week: 2, variableTotal: 0, fixedTotal: 0, count: 0 },
+      { week: 3, variableTotal: 0, fixedTotal: 0, count: 0 },
+      { week: 4, variableTotal: 0, fixedTotal: 0, count: 0 },
+      { week: 5, variableTotal: 0, fixedTotal: 0, count: 0 },
+    ];
+    let undatedVariable = 0;
+    let undatedFixed = 0;
+    let totalVariable = 0;
+    let totalFixed = 0;
+
+    for (const raw of items) {
+      const amt = toSignedInt(raw?.amount);
+      const cat = String(raw?.category || "").toLowerCase();
+      const merchant = String(raw?.merchant || "").toLowerCase();
+      const isFixed = cat.includes("固定費") || cat.includes("サブスク") || cardMasterKeywords.some((kw) => merchant.includes(kw));
+
+      const normDate = normalizeCardDate(raw?.date, targetMonth);
+      const m = normDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const day = m ? parseInt(m[3], 10) : NaN;
+      const matchesMonth = !targetMonth || !m || `${m[1]}-${m[2]}` === targetMonth;
+
+      if (isFixed) totalFixed += amt;
+      else totalVariable += amt;
+
+      if (Number.isFinite(day) && day >= 1 && day <= 31 && matchesMonth) {
+        const wIdx = Math.min(4, Math.floor((day - 1) / 7));
+        if (isFixed) weeks[wIdx].fixedTotal += amt;
+        else weeks[wIdx].variableTotal += amt;
+        weeks[wIdx].count += 1;
+      } else {
+        if (isFixed) undatedFixed += amt;
+        else undatedVariable += amt;
+      }
+    }
+
+    return { weeks, undatedVariable, undatedFixed, totalVariable, totalFixed };
+  };
+
   return {
     toSignedInt,
     normalizeCardName,
@@ -398,6 +528,10 @@
     calcCardTotals,
     mergeCardItems,
     getPrevMonthString,
+    getNextMonthString,
+    summarizeWeeklyDaily,
+    calcCardFixedVsVariable,
+    summarizeWeeklyCard,
     DEFAULT_FIXED_COST_MASTERS,
     ACCOUNT_RULES,
     summarizeFixedCostMasters,

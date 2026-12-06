@@ -82,6 +82,23 @@
           </div>
         </div>
 
+        <!-- 今月の目標・週次ペース・あと使えるお金 -->
+        <div class="card cockpit-card" id="current-month-cockpit">
+          <div class="card-header">
+            <h3>🎯 今月の作戦＆週次レポート（<span id="cockpit-month-label">-</span>）</h3>
+            <span class="badge-mode" id="cockpit-salary-mode">基準予算モード</span>
+          </div>
+          <div class="cockpit-top-grid">
+            <div class="cockpit-goal-box">
+              <div class="cockpit-sub-label">📌 今月の節約目標（先月AIと決定）</div>
+              <div class="cockpit-goal-text" id="cockpit-goal-text">まだ目標が設定されていません（AI分析タブで設定できます）</div>
+            </div>
+            <div class="cockpit-remain-box" id="cockpit-remain-box"></div>
+          </div>
+          <div class="cockpit-weekly-title">📅 今月の週次サマリー（現金利用・無駄遣いペース）</div>
+          <div class="cockpit-weekly-grid" id="cockpit-weekly-grid"></div>
+        </div>
+
         <!-- 年次KPIカード -->
         <div class="kpi-grid">
           <div class="kpi-card">
@@ -216,27 +233,7 @@
           </div>
         </div>
 
-        <!-- 月間日次サマリーKPI -->
-        <div class="kpi-grid daily-kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">表示月の現金利用合計</div>
-            <div class="kpi-value expense" id="daily-kpi-cash">¥0</div>
-            <div class="kpi-sub" id="daily-kpi-cash-sub">家計10万の目安との差額: ¥100,000</div>
-            <div class="kpi-sub" id="daily-kpi-pace">1日あたり目安: -</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">表示月の無駄遣い合計額</div>
-            <div class="kpi-value expense" id="daily-kpi-waste-amount">¥0</div>
-            <div class="kpi-sub" id="daily-kpi-waste-ratio">現金利用の 0.0% ／ 無駄遣い 0回</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">記録件数 / 無駄遣いなし率</div>
-            <div class="kpi-value income" id="daily-kpi-clean-rate">100.0%</div>
-            <div class="kpi-sub" id="daily-kpi-count">記録 0件（無駄遣いあり: 0回）</div>
-          </div>
-        </div>
-
-        <!-- 毎日入力フォーム -->
+        <!-- 毎日入力フォーム（スマホでもすぐ入力できるよう最上部に配置） -->
         <div class="card">
           <div class="card-header">
             <h2 id="daily-form-title">今日の記録を追加</h2>
@@ -283,6 +280,35 @@
               <button type="submit" class="btn btn-primary" id="btn-daily-save">この記録を保存する</button>
             </div>
           </form>
+        </div>
+
+        <!-- 月間日次サマリーKPI -->
+        <div class="kpi-grid daily-kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">表示月の現金利用合計</div>
+            <div class="kpi-value expense" id="daily-kpi-cash">¥0</div>
+            <div class="kpi-sub" id="daily-kpi-cash-sub">1日あたり平均: ¥0</div>
+            <div class="kpi-sub" id="daily-kpi-pace">記録日数: 0日</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">表示月の無駄遣い合計額</div>
+            <div class="kpi-value expense" id="daily-kpi-waste-amount">¥0</div>
+            <div class="kpi-sub" id="daily-kpi-waste-ratio">現金利用の 0.0% ／ 無駄遣い 0回</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">記録件数 / 無駄遣いなし率</div>
+            <div class="kpi-value income" id="daily-kpi-clean-rate">100.0%</div>
+            <div class="kpi-sub" id="daily-kpi-count">記録 0件（無駄遣いあり: 0回）</div>
+          </div>
+        </div>
+
+        <!-- 月間入力カレンダー（未入力日の把握・タップで日付選択） -->
+        <div class="card">
+          <div class="card-header">
+            <h2>📅 月間記録カレンダー（日付タップで入力）</h2>
+            <span class="help-text">緑: 無駄遣いなし / 赤: 無駄遣いあり / 点線: 未入力</span>
+          </div>
+          <div id="daily-calendar-grid" class="daily-calendar-grid"></div>
         </div>
 
         <!-- 毎日の記録一覧 -->
@@ -476,7 +502,7 @@
            ========================================== -->
       <section id="tab-ai" class="tab-content">
         <div class="section-header">
-          <h2>AI月次分析＆カード明細連携</h2>
+          <h2>AI分析＆カード明細連携（週次・月次）</h2>
           <div class="year-selector-wrap">
             <label for="ai-target-month">対象月：</label>
             <input type="month" id="ai-target-month">
@@ -489,7 +515,7 @@
             <h3>📷 カード明細スクショ読取</h3>
           </div>
           <p class="help-text" style="margin-bottom: 12px;">
-            楽天カード・PayPayカードの明細スクリーンショットを選んでボタンを押すと、カード明細と合計金額を読み取って保存します（振り返り・目標は上書きしません）。
+            楽天・PayPay・その他カードの明細スクリーンショットを選んでボタンを押すと、明細と合計額を読み取って保存します（トップ画面の週次レポートにも自動反映され、振り返り・目標は上書きしません）。
           </p>
           <div class="form-group" style="margin-bottom: 12px;">
             <label for="ai-card-type">対象カード（登録時の指定）</label>
@@ -500,7 +526,7 @@
             </select>
           </div>
           <div class="form-group" style="margin-bottom: 12px;">
-            <label for="ai-custom-prompt">AIへの追加指示・クレカ対応プロンプト（任意・自動保存）</label>
+            <label for="ai-custom-prompt">AIへの追加ルール・こだわり指示（明細読取＆チャット共通・自動保存）</label>
             <div class="prompt-presets" id="ai-prompt-presets">
               <button type="button" class="btn btn-sm btn-outline preset-btn" data-preset="strict">🔍 請求額と明細を厳密照合</button>
               <button type="button" class="btn btn-sm btn-outline preset-btn" data-preset="sub">📱 固定費・サブスクを洗い出し</button>
@@ -516,7 +542,7 @@
           </div>
           <div id="ai-image-preview" class="ai-image-preview"></div>
           <div class="form-actions" style="margin-top: 14px; gap: 10px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-outline" id="btn-copy-ai-prompt">📋 手動AI用プロンプトをコピー</button>
+            <button type="button" class="btn btn-outline" id="btn-copy-ai-prompt">📋 外部AI用の指示文をコピー</button>
             <button type="button" class="btn btn-primary" id="btn-run-ai-analysis">📷 スクショから明細を読み取る</button>
           </div>
           <p id="ai-status-msg" class="help-text" style="margin-top: 8px;"></p>
@@ -525,11 +551,11 @@
         <!-- ペンしろうとの振り返りチャット -->
         <div class="card">
           <div class="card-header">
-            <h3>🐧 ペンしろうと今月を振り返る（作戦会議チャット）</h3>
+            <h3>🐧 ペンしろうと作戦会議チャット（週次チェック＆月末振り返り）</h3>
             <button type="button" class="btn btn-sm btn-outline" id="btn-ai-chat-reset">最初からやり直す</button>
           </div>
           <p class="help-text" style="margin-bottom: 12px;">
-            侍になりたい子どもペンギン「ペンしろう」が、今月の収支・カード明細・無駄遣いメモ・来月の予定を見て突っ込みを入れます。2〜3往復擦り合わせてから「確定する」を押すと、具体的な振り返りと来月の目標が保存されます。
+            侍になりたい子どもペンギン「ペンしろう」が、今月の収支・カード明細・無駄遣い額＆メモ・来月の予定を見て質問します。月の途中の週次相談や、月末に2〜3往復擦り合わせて「確定する」を押す振り返り・目標作成に使えます。
           </p>
           <div id="ai-chat-messages" class="ai-chat-messages">
             <div class="ai-chat-empty">「作戦会議を始める」を押すと、ペンしろうが今月の家計をチェックして質問するでござる！</div>
@@ -551,7 +577,10 @@
         <div class="card">
           <div class="card-header">
             <h3>💡 今月の振り返り＆来月の目標（<span id="ai-report-month-label">-</span>）</h3>
-            <button type="button" class="btn btn-sm btn-outline" id="btn-apply-card-totals" hidden>カード合計を月次入力へ反映</button>
+            <div class="header-actions-inline">
+              <button type="button" class="btn btn-sm btn-outline" id="btn-apply-card-totals" hidden>同月の月次入力へ反映</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-apply-card-totals-next" hidden>翌月（引落月）へ反映</button>
+            </div>
           </div>
           <div class="live-summary-box" style="margin-top: 0;">
             <div class="live-item">
@@ -563,13 +592,14 @@
               <strong id="ai-paypay-total" class="expense">¥0</strong>
             </div>
           </div>
+          <div id="ai-card-breakdown-hint" class="entry-daily-hint" style="margin-bottom: 12px;"></div>
           <div class="form-group">
             <label for="ai-analysis-summary">今月の振り返り（AI分析）</label>
-            <textarea id="ai-analysis-summary" rows="4" placeholder="AI分析を実行するとここに振り返りが表示されます（手動編集も可能）。"></textarea>
+            <textarea id="ai-analysis-summary" rows="4" placeholder="ペンしろうチャットで「確定する」を押すとここに振り返りが保存されます（直接入力・編集も可能）。"></textarea>
           </div>
           <div class="form-group">
             <label for="ai-next-goal">来月の節約目標</label>
-            <textarea id="ai-next-goal" rows="3" placeholder="AIが提案した来月の目標が表示されます（自分で調整して保存できます）。"></textarea>
+            <textarea id="ai-next-goal" rows="3" placeholder="ペンしろうチャットで決めた来月の目標が保存されます（トップ画面の最上部にも表示されます）。"></textarea>
           </div>
           <div class="form-actions">
             <button type="button" class="btn btn-primary" id="btn-save-ai-report">分析・目標を保存する</button>

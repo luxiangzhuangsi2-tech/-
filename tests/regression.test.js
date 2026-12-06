@@ -323,5 +323,61 @@ test("NISA読込マージ: DBにNISA列がない場合はローカル保存値�
   });
 });
 
+test("getNextMonthString: 年またぎを含めて翌月を正しく返す", () => {
+  assert.equal(logic.getNextMonthString("2026-11"), "2026-12");
+  assert.equal(logic.getNextMonthString("2026-12"), "2027-01");
+  assert.equal(logic.getNextMonthString("invalid"), "");
+});
+
+test("summarizeWeeklyDaily: 日次記録を第1〜5週ごとに正しく集計する", () => {
+  const daily = [
+    { date: "2026-12-01", cashAmount: 1000, isWasteful: false, wasteAmount: 0 },
+    { date: "2026-12-07", cashAmount: 500, isWasteful: true, wasteAmount: 200 },
+    { date: "2026-12-15", cashAmount: 2000, isWasteful: true, wasteAmount: 800 },
+    { date: "2026-12-30", cashAmount: 300, isWasteful: false, wasteAmount: 0 },
+    { date: "2026-11-20", cashAmount: 9999, isWasteful: true, wasteAmount: 999 },
+  ];
+  const res = logic.summarizeWeeklyDaily(daily, "2026-12");
+  assert.equal(res.totalCash, 3800);
+  assert.equal(res.totalWaste, 1000);
+  assert.equal(res.totalCount, 4);
+  assert.equal(res.weeks[0].cashTotal, 1500);
+  assert.equal(res.weeks[0].wasteTotal, 200);
+  assert.equal(res.weeks[2].cashTotal, 2000);
+  assert.equal(res.weeks[4].cashTotal, 300);
+});
+
+test("calcCardFixedVsVariable: 固定費・サブスク分と実質変動費を切り分ける", () => {
+  const items = [
+    { merchant: "楽天モバイル", category: "固定費", amount: 3865 },
+    { merchant: "Amazonプライム", category: "サブスク・固定費", amount: 600 },
+    { merchant: "スーパーマーケット", category: "食費", amount: 5200 },
+    { merchant: "カフェ", category: "外食・カフェ", amount: 800 },
+  ];
+  const masters = [
+    { name: "携帯電話", payment_method: "楽天カード", category_group: "基本生活費・固定費" },
+  ];
+  const bd = logic.calcCardFixedVsVariable(items, masters);
+  assert.equal(bd.fixedTotal, 4465);
+  assert.equal(bd.variableTotal, 6000);
+  assert.equal(bd.total, 10465);
+});
+
+test("summarizeWeeklyCard: クレカ明細を第1〜5週の変動費・固定費に集計する", () => {
+  const items = [
+    { date: "2026-12-02", merchant: "スーパー", category: "食費", amount: 3000 },
+    { date: "2026-12-05", merchant: "携帯", category: "固定費", amount: 3865 },
+    { date: "2026-12-16", merchant: "Amazon", category: "日用品", amount: 2500 },
+    { date: "", merchant: "速報分", category: "その他", amount: 1000 },
+  ];
+  const res = logic.summarizeWeeklyCard(items, [], "2026-12");
+  assert.equal(res.weeks[0].variableTotal, 3000);
+  assert.equal(res.weeks[0].fixedTotal, 3865);
+  assert.equal(res.weeks[2].variableTotal, 2500);
+  assert.equal(res.undatedVariable, 1000);
+  assert.equal(res.totalVariable, 6500);
+  assert.equal(res.totalFixed, 3865);
+});
+
 
 

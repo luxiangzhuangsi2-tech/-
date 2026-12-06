@@ -79,6 +79,11 @@
     tabContents: document.querySelectorAll(".tab-content"),
 
     // 年次分析・月次診断
+    cockpitMonthLabel: $("cockpit-month-label"),
+    cockpitSalaryMode: $("cockpit-salary-mode"),
+    cockpitGoalText: $("cockpit-goal-text"),
+    cockpitRemainBox: $("cockpit-remain-box"),
+    cockpitWeeklyGrid: $("cockpit-weekly-grid"),
     analysisYear: $("analysis-year"),
     analysisMonth: $("analysis-month"),
     chartYearLabel: $("chart-year-label"),
@@ -119,6 +124,7 @@
     dailyMemo: $("daily-memo"),
     btnDailyNomoney: $("btn-daily-nomoney"),
     btnDailyReset: $("btn-daily-reset"),
+    dailyCalendarGrid: $("daily-calendar-grid"),
     dailyRecordCount: $("daily-record-count"),
     dailyListTbody: $("daily-list-tbody"),
 
@@ -174,6 +180,8 @@
     aiChatStatus: $("ai-chat-status"),
     aiReportMonthLabel: $("ai-report-month-label"),
     btnApplyCardTotals: $("btn-apply-card-totals"),
+    btnApplyCardTotalsNext: $("btn-apply-card-totals-next"),
+    aiCardBreakdownHint: $("ai-card-breakdown-hint"),
     aiRakutenTotal: $("ai-rakuten-total"),
     aiPaypayTotal: $("ai-paypay-total"),
     aiAnalysisSummary: $("ai-analysis-summary"),
@@ -617,14 +625,20 @@
       const t = calcRecordTotals(rec);
       const fixedActual = (rec.expense?.household || 0) + (rec.expense?.scholarship || 0);
       const cardActual = (rec.expense?.rakutenCard || 0) + (rec.expense?.paypayCard || 0);
+      const diagRep = aiReports.find((r) => r.month === targetMonth);
+      const diagItems = Array.isArray(diagRep?.card_items) ? diagRep.card_items : [];
+      const diagBd = window.KakeiboLogic.calcCardFixedVsVariable(diagItems, fixedCostMasters);
+      const cardSubNote = diagItems.length > 0
+        ? `（AI明細: 固定費 ${formatYen(diagBd.fixedTotal)} ／ 実質変動費 ${formatYen(diagBd.variableTotal)}）`
+        : "";
       const items = [
         { label: "確定収入 vs 想定手取り", actual: t.totalIncome, target: BUDGET.incomeTarget, reverse: true },
         { label: "基本生活・固定費 vs 基準", actual: fixedActual, target: BUDGET.fixedBase, reverse: false },
-        { label: "カード利用計 vs 通常枠", actual: cardActual, target: BUDGET.cardLimit, reverse: false },
+        { label: "カード利用計 vs 通常枠", actual: cardActual, target: BUDGET.cardLimit, reverse: false, extraNote: cardSubNote },
         { label: "総支出 vs 基準合計", actual: t.totalExpense, target: BUDGET.totalBase, reverse: false },
       ];
 
-      items.forEach(({ label, actual, target, reverse }) => {
+      items.forEach(({ label, actual, target, reverse, extraNote = "" }) => {
         const diff = actual - target;
         const isGood = reverse ? diff >= 0 : diff <= 0;
         const pct = Math.min(100, Math.round((actual / Math.max(1, target)) * 100));
@@ -642,7 +656,7 @@
           <div class="diag-bar-bg">
             <div class="diag-bar-fill ${isGood ? "ok" : "over"}" style="width:${pct}%"></div>
           </div>
-          <div class="diag-sub">基準 ${formatYen(target)} ／ ${diffLabel}</div>
+          <div class="diag-sub">基準 ${formatYen(target)} ／ ${diffLabel}${extraNote ? `<br>${extraNote}` : ""}</div>
         `;
         el.budgetDiagnosisBox.appendChild(div);
       });
@@ -755,7 +769,98 @@
     });
   };
 
+  const renderCurrentMonthCockpit = () => {
+    if (!el.cockpitMonthLabel) return;
+    const currentYm = getTodayString().slice(0, 7);
+    el.cockpitMonthLabel.textContent = currentYm;
+
+    // 先月決めた「来月の目標」を今月の目標として表示（なければ当月の目標）
+    const prevYm = window.KakeiboLogic.getPrevMonthString(currentYm);
+    const prevReport = aiReports.find((r) => r.month === prevYm);
+    const currReport = aiReports.find((r) => r.month === currentYm);
+    const activeGoal = (prevReport?.next_month_goal || "").trim() || (currReport?.next_month_goal || "").trim();
+    el.cockpitGoalText.textContent =
+      activeGoal || "まだ目標が設定されていません（AI分析タブで先月の振り返りから設定できます）";
+
+    // 今月の給料確定前（基準予算モード）か確定後（実収入モード）かを判定
+    const currRec = records.find((r) => r.month === currentYm);
+    const hasConfirmedSalary = Boolean(currRec && (currRec.income?.salary || 0) > 0);
+    el.cockpitSalaryMode.textContent = hasConfirmedSalary ? "✅ 確定収入モード（25日確定後）" : "⏳ 基準予算モード（給料確定前）";
+    el.cockpitSalaryMode.classList.toggle("confirmed", hasConfirmedSalary);
+
+    const weekly = window.KakeiboLogic.summarizeWeeklyDaily(dailyRecords, currentYm);
+
+    // 今月のカード利用（AI読取があれば変動費、無ければ月次入力のカード計）
+    const cardItems = Array.isArray(currReport?.card_items) ? currReport.card_items : [];
+    const breakdown = window.KakeiboLogic.calcCardFixedVsVariable(cardItems, fixedCostMasters);
+    const weeklyCard = window.KakeiboLogic.summarizeWeeklyCard(cardItems, fixedCostMasters, currentYm);
+    const monthlyCardTotal = currRec ? (currRec.expense?.rakutenCard || 0) + (currRec.expense?.paypayCard || 0) : 0;
+    const usedCardVar = cardItems.length > 0 ? breakdown.variableTotal : monthlyCardTotal;
+    const cardRemain = BUDGET.cardLimit - usedCardVar;
+
+    // 家計10万円は月初出金で管轄外のため、自分の管轄である「カード通常枠」と「手元現金・無駄遣い実績」を表示
+    const remainCards = [
+      {
+        label: "カード通常枠 残り目安",
+        value: formatYen(cardRemain),
+        cls: cardRemain >= 0 ? "income" : "expense",
+        sub: cardItems.length > 0
+          ? `枠 ${formatYen(BUDGET.cardLimit)} − 変動費 ${formatYen(usedCardVar)}`
+          : `枠 ${formatYen(BUDGET.cardLimit)} − 入力 ${formatYen(usedCardVar)}`,
+      },
+      {
+        label: "今月の手元現金・無駄遣い計",
+        value: formatYen(weekly.totalCash),
+        cls: "expense",
+        sub: `うち無駄遣い ${formatYen(weekly.totalWaste)}（${weekly.totalCount}件記録）`,
+      },
+    ];
+
+    if (hasConfirmedSalary) {
+      const t = calcRecordTotals(currRec);
+      const fixedOut = (currRec.expense?.household || 0) + (currRec.expense?.scholarship || 0) + (cardItems.length > 0 ? breakdown.fixedTotal : 0);
+      const netSpare = t.totalIncome - (fixedOut + usedCardVar);
+      remainCards.push({
+        label: "確定手取りベース余力",
+        value: formatYen(netSpare, true),
+        cls: netSpare >= 0 ? "surplus" : "deficit",
+        sub: `確定収入 ${formatYen(t.totalIncome)} − 固定/変動計`,
+      });
+    }
+
+    el.cockpitRemainBox.innerHTML = remainCards
+      .map(
+        (c) => `
+      <div class="cockpit-remain-item">
+        <span>${c.label}</span>
+        <strong class="${c.cls}">${c.value}</strong>
+        <small>${c.sub}</small>
+      </div>
+    `
+      )
+      .join("");
+
+    el.cockpitWeeklyGrid.innerHTML = weekly.weeks
+      .map((w, idx) => {
+        const cw = weeklyCard.weeks[idx] || { variableTotal: 0, fixedTotal: 0, count: 0 };
+        const fixedNote = cw.fixedTotal !== 0 ? ` <small>(固定${formatYen(cw.fixedTotal)})</small>` : "";
+        return `
+      <div class="week-pill">
+        <strong>${w.label}</strong>
+        <div>クレカ変動: ${formatYen(cw.variableTotal)}${fixedNote}</div>
+        <div>手元現金: ${formatYen(w.cashTotal)}（${w.count}件）</div>
+        <div class="${w.wasteTotal > 0 ? "expense" : ""}">無駄遣い: ${formatYen(w.wasteTotal)}</div>
+      </div>
+    `;
+      })
+      .join("") +
+      (weeklyCard.undatedVariable !== 0 || weeklyCard.undatedFixed !== 0
+        ? `<div class="week-pill"><strong>日付不明・別月明細</strong><div>クレカ変動: ${formatYen(weeklyCard.undatedVariable)}</div><div>固定費: ${formatYen(weeklyCard.undatedFixed)}</div></div>`
+        : "");
+  };
+
   const renderDashboard = () => {
+    renderCurrentMonthCockpit();
     updateSelectors();
     const selectedYear = el.analysisYear.value;
     el.chartYearLabel.textContent = selectedYear;
@@ -882,31 +987,56 @@
   // ========================================================================
   // 毎日の記録（日次）
   // ========================================================================
+  const renderDailyCalendar = (filterMonth, filtered) => {
+    if (!el.dailyCalendarGrid) return;
+    const [yy, mm] = filterMonth.split("-").map(Number);
+    if (!yy || !mm) return;
+    const daysInMonth = new Date(yy, mm, 0).getDate();
+    const todayStr = getTodayString();
+    const byDate = {};
+    filtered.forEach((r) => {
+      if (!byDate[r.date]) byDate[r.date] = { cash: 0, wasteAmt: 0, isWaste: false, count: 0 };
+      byDate[r.date].cash += r.cashAmount || 0;
+      byDate[r.date].wasteAmt += r.wasteAmount || 0;
+      if (r.isWasteful || (r.wasteAmount || 0) > 0) byDate[r.date].isWaste = true;
+      byDate[r.date].count += 1;
+    });
+
+    el.dailyCalendarGrid.innerHTML = "";
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const dateStr = `${filterMonth}-${String(d).padStart(2, "0")}`;
+      const info = byDate[dateStr];
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = "cal-day";
+      if (info) cell.classList.add(info.isWaste ? "ng" : "ok");
+      if (dateStr === todayStr) cell.classList.add("today");
+      cell.innerHTML = `<span class="cal-day-num">${d}日</span><span class="cal-day-amt">${info ? formatYen(info.cash) : "未"}</span>`;
+      cell.addEventListener("click", () => {
+        el.dailyEditId.value = "";
+        el.dailyDate.value = dateStr;
+        el.dailyFormTitle.textContent = `${dateStr} の記録を追加`;
+        el.dailyCash.focus();
+      });
+      el.dailyCalendarGrid.appendChild(cell);
+    }
+  };
+
   const renderDailySection = () => {
     const filterMonth = el.dailyFilterMonth.value || getTodayString().slice(0, 7);
     const filtered = dailyRecords.filter((r) => r.date.startsWith(filterMonth));
+    renderDailyCalendar(filterMonth, filtered);
     const sumCash = filtered.reduce((s, r) => s + (r.cashAmount || 0), 0);
     const wasteList = filtered.filter((r) => r.isWasteful || (r.wasteAmount || 0) > 0);
     const wasteCount = wasteList.length;
     const wasteTotal = filtered.reduce((s, r) => s + (r.wasteAmount || 0), 0);
     const wasteRatio = sumCash > 0 ? ((wasteTotal / sumCash) * 100).toFixed(1) : "0.0";
     const cleanRate = filtered.length ? (((filtered.length - wasteCount) / filtered.length) * 100).toFixed(1) : "100.0";
-    const diffBudget = BUDGET.householdCash - sumCash;
+    const avgCash = filtered.length ? Math.round(sumCash / filtered.length) : 0;
 
     el.dailyKpiCash.textContent = formatYen(sumCash);
-    el.dailyKpiCashSub.textContent =
-      diffBudget >= 0 ? `家計10万の残り目安: ${formatYen(diffBudget)}` : `家計10万を超過: ${formatYen(Math.abs(diffBudget))}`;
-
-    // プラン④: 残り日数あたりの予算ペース表示
-    const [yy, mm] = filterMonth.split("-").map(Number);
-    const daysInMonth = new Date(yy, mm, 0).getDate();
-    const today = new Date();
-    const isCurrentMonth = filterMonth === getTodayString().slice(0, 7);
-    const remainingDays = isCurrentMonth ? Math.max(1, daysInMonth - today.getDate() + 1) : daysInMonth;
-    const dailyPace = diffBudget > 0 ? Math.floor(diffBudget / remainingDays) : 0;
-    el.dailyKpiPace.textContent = isCurrentMonth
-      ? `今月あと${remainingDays}日 ／ 1日あたり残り目安 ${formatYen(dailyPace)}`
-      : `月間平均目安: 1日 ${formatYen(Math.floor(BUDGET.householdCash / daysInMonth))}`;
+    el.dailyKpiCashSub.textContent = `1回あたり平均: ${formatYen(avgCash)}（家計10万は月初出金で別枠）`;
+    el.dailyKpiPace.textContent = `記録件数: ${filtered.length}件（無駄遣い ${wasteCount}回）`;
 
     el.dailyKpiWasteAmount.textContent = formatYen(wasteTotal);
     el.dailyKpiWasteRatio.textContent = `現金利用の ${wasteRatio}% ／ 無駄遣い ${wasteCount}回`;
@@ -974,10 +1104,10 @@
     });
   };
 
-  const resetDailyForm = () => {
+  const resetDailyForm = (keepDate = "") => {
     el.dailyForm.reset();
     el.dailyEditId.value = "";
-    el.dailyDate.value = getTodayString();
+    el.dailyDate.value = /^\d{4}-\d{2}-\d{2}$/.test(keepDate) ? keepDate : getTodayString();
     el.dailyCash.value = 0;
     el.dailyWasteAmount.value = 0;
     el.dailyMemo.value = "";
@@ -1039,7 +1169,7 @@
 
     sortAllRecords();
     el.dailyFilterMonth.value = date.slice(0, 7);
-    resetDailyForm();
+    resetDailyForm(editId ? "" : date);
     renderDailySection();
     renderDashboard();
     renderEntryDailyHint();
@@ -1381,7 +1511,20 @@
     el.aiPaypayTotal.textContent = formatYen(paypayTotal);
     el.aiAnalysisSummary.value = report?.analysis_summary || "";
     el.aiNextGoal.value = report?.next_month_goal || "";
-    el.btnApplyCardTotals.hidden = rakutenTotal === 0 && paypayTotal === 0;
+    const hideApply = rakutenTotal === 0 && paypayTotal === 0;
+    el.btnApplyCardTotals.hidden = hideApply;
+    if (el.btnApplyCardTotalsNext) el.btnApplyCardTotalsNext.hidden = hideApply;
+
+    if (el.aiCardBreakdownHint) {
+      if (items.length > 0) {
+        const bd = window.KakeiboLogic.calcCardFixedVsVariable(items, fixedCostMasters);
+        const diffVar = BUDGET.cardLimit - bd.variableTotal;
+        el.aiCardBreakdownHint.textContent =
+          `💡 明細内訳：固定費・サブスク分 ${formatYen(bd.fixedTotal)}（${bd.fixedItemsCount}件）／ 実質変動費 ${formatYen(bd.variableTotal)}（${bd.variableItemsCount}件・通常枠 ${formatYen(BUDGET.cardLimit)} との差 ${formatYen(diffVar, true)}）`;
+      } else {
+        el.aiCardBreakdownHint.textContent = "";
+      }
+    }
 
     const createInlineInput = (value, type = "text", extraClass = "", placeholder = "") => {
       const input = document.createElement("input");
@@ -2306,7 +2449,7 @@
     el.btnResetForm.addEventListener("click", resetForm);
     el.dailyForm.addEventListener("submit", handleDailySubmit);
     el.btnDailyNomoney.addEventListener("click", handleDailyNoMoney);
-    el.btnDailyReset.addEventListener("click", resetDailyForm);
+    el.btnDailyReset.addEventListener("click", () => resetDailyForm());
     document.querySelectorAll('input[name="daily-waste"]').forEach((rad) => {
       rad.addEventListener("change", () => {
         if (rad.value === "true" && rad.checked && toNonNegativeInt(el.dailyWasteAmount.value) === 0) {
@@ -2398,21 +2541,26 @@
       showToast(`${month} の分析・目標を保存しました`);
     });
 
-    el.btnApplyCardTotals.addEventListener("click", () => {
-      const month = el.aiTargetMonth.value || currentYm;
-      const report = aiReports.find((r) => r.month === month);
-      if (!report) return;
-      if (records.some((r) => r.month === month)) editRecord(month);
+    const applyCardTotalsToEntry = (useNextMonth = false) => {
+      const baseMonth = el.aiTargetMonth.value || currentYm;
+      const targetMonth = useNextMonth ? window.KakeiboLogic.getNextMonthString(baseMonth) : baseMonth;
+      const report = aiReports.find((r) => r.month === baseMonth);
+      if (!report || !targetMonth) return;
+      if (records.some((r) => r.month === targetMonth)) editRecord(targetMonth);
       else {
         resetForm();
-        el.inputMonth.value = month;
+        el.inputMonth.value = targetMonth;
       }
       if (report.rakuten_total > 0) el.outRakuten.value = report.rakuten_total;
       if (report.paypay_total > 0) el.outPaypay.value = report.paypay_total;
       updateLiveSummary();
       switchTab("entry");
-      showToast(`${month} のカード合計を月次入力へ反映しました`);
-    });
+      showToast(`${baseMonth} のカード合計を ${targetMonth}（${useNextMonth ? "翌月引落" : "同月"}）の月次入力へ反映しました`);
+    };
+    el.btnApplyCardTotals.addEventListener("click", () => applyCardTotalsToEntry(false));
+    if (el.btnApplyCardTotalsNext) {
+      el.btnApplyCardTotalsNext.addEventListener("click", () => applyCardTotalsToEntry(true));
+    }
 
     el.btnExportJson.addEventListener("click", handleExportJson);
     el.btnImportTrigger.addEventListener("click", () => el.inputImportJson.click());
