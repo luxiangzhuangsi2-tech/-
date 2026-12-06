@@ -785,7 +785,7 @@
     // 今月の給料確定前（基準予算モード）か確定後（実収入モード）かを判定
     const currRec = records.find((r) => r.month === currentYm);
     const hasConfirmedSalary = Boolean(currRec && (currRec.income?.salary || 0) > 0);
-    el.cockpitSalaryMode.textContent = hasConfirmedSalary ? "✅ 確定収入モード（25日確定後）" : "⏳ 基準予算モード（給料確定前）";
+    el.cockpitSalaryMode.textContent = hasConfirmedSalary ? "✅ 確定収入モード（給与入力済）" : "⏳ 基準予算モード（給与未入力）";
     el.cockpitSalaryMode.classList.toggle("confirmed", hasConfirmedSalary);
 
     const weekly = window.KakeiboLogic.summarizeWeeklyDaily(dailyRecords, currentYm);
