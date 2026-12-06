@@ -1512,8 +1512,13 @@
     el.aiAnalysisSummary.value = report?.analysis_summary || "";
     el.aiNextGoal.value = report?.next_month_goal || "";
     const hideApply = rakutenTotal === 0 && paypayTotal === 0;
+    const nextMonth = window.KakeiboLogic.getNextMonthString(targetMonth);
     el.btnApplyCardTotals.hidden = hideApply;
-    if (el.btnApplyCardTotalsNext) el.btnApplyCardTotalsNext.hidden = hideApply;
+    el.btnApplyCardTotals.textContent = `${targetMonth}（利用月）へ反映`;
+    if (el.btnApplyCardTotalsNext) {
+      el.btnApplyCardTotalsNext.hidden = hideApply || !nextMonth;
+      if (nextMonth) el.btnApplyCardTotalsNext.textContent = `${nextMonth}（翌月引落）へ反映`;
+    }
 
     if (el.aiCardBreakdownHint) {
       if (items.length > 0) {
