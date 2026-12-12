@@ -554,6 +554,160 @@
     return { shouldRetry: true, includeCurrentGoal: false };
   };
 
+  const WEALTH_CONSTITUTION = {
+    monthlyBase: 171865,
+    defenseGoal: 1360000,
+    travelGoal: 1500000,
+    enoughGoal: 2860000,
+    convictionMaxPercent: 20,
+    crashWaitDays: 7,
+    investmentStyle: "コア＆確信型（NISAインデックス＋優待・インフラ株：ソフトバンク/NTT）",
+    crashRule: "暴落時も最低7日間（1週間）は絶対に売らず、頭を冷やしてからマニュアルを読み直して判断する",
+  };
+
+  const calcWealthMetrics = (record, options = {}) => {
+    const monthlyBase = Math.max(1, toSignedInt(options?.monthlyBase) || WEALTH_CONSTITUTION.monthlyBase);
+    const defenseGoal = Math.max(1, toSignedInt(options?.defenseGoal) || WEALTH_CONSTITUTION.defenseGoal);
+    const travelGoal = Math.max(1, toSignedInt(options?.travelGoal) || WEALTH_CONSTITUTION.travelGoal);
+    const enoughGoal = defenseGoal + travelGoal;
+
+    const bal = record?.balances || {};
+    const cashTotal = Math.max(0, toSignedInt(bal.smbc)) + Math.max(0, toSignedInt(bal.resona)) + Math.max(0, toSignedInt(bal.rakuten));
+    const nisaBalance = Math.max(0, toSignedInt(bal.nisaBalance));
+    const stockBalance = Math.max(0, toSignedInt(bal.stockBalance));
+    const scholarshipDebt = Math.max(0, toSignedInt(bal.scholarshipDebt));
+
+    const investTotal = nisaBalance + stockBalance;
+    const grossAssets = cashTotal + investTotal;
+    const netWorth = grossAssets - scholarshipDebt;
+
+    const runwayMonths = Math.round((cashTotal / monthlyBase) * 10) / 10;
+    const enoughPercent = Math.min(100, Math.round((cashTotal / enoughGoal) * 1000) / 10);
+    const enoughDiff = Math.max(0, enoughGoal - cashTotal);
+    const defensePercent = Math.min(100, Math.round((cashTotal / defenseGoal) * 1000) / 10);
+    const defenseDiff = Math.max(0, defenseGoal - cashTotal);
+
+    const defenseBucket = Math.min(defenseGoal, cashTotal);
+    const travelBucket = Math.min(travelGoal, Math.max(0, cashTotal - defenseGoal));
+    const defenseBucketPercent = Math.min(100, Math.round((defenseBucket / defenseGoal) * 1000) / 10);
+    const travelBucketPercent = Math.min(100, Math.round((travelBucket / travelGoal) * 1000) / 10);
+
+    const corePercent = investTotal > 0 ? Math.round((nisaBalance / investTotal) * 1000) / 10 : 100;
+    const convictionPercent = investTotal > 0 ? Math.round((stockBalance / investTotal) * 1000) / 10 : 0;
+    const isConvictionOverLimit = investTotal > 0 && convictionPercent > WEALTH_CONSTITUTION.convictionMaxPercent;
+
+    let phaseLabel = "守りの土台づくり（まず3ヶ月＝52万へ）";
+    if (cashTotal >= enoughGoal) {
+      phaseLabel = "🎉 十分（Enough）達成！満喫旅へ出発可能";
+    } else if (cashTotal >= defenseGoal) {
+      phaseLabel = "防衛6ヶ月クリア！次は旅行予算（150万）へ";
+    } else if (cashTotal >= Math.round(monthlyBase * 3)) {
+      phaseLabel = "3ヶ月防衛クリア！6ヶ月（136万）へ積み上げ中";
+    }
+
+    return {
+      cashTotal,
+      nisaBalance,
+      stockBalance,
+      investTotal,
+      scholarshipDebt,
+      grossAssets,
+      netWorth,
+      runwayMonths,
+      enoughGoal,
+      enoughPercent,
+      enoughDiff,
+      defenseGoal,
+      defensePercent,
+      defenseDiff,
+      travelGoal,
+      defenseBucket,
+      travelBucket,
+      defenseBucketPercent,
+      travelBucketPercent,
+      corePercent,
+      convictionPercent,
+      isConvictionOverLimit,
+      phaseLabel,
+    };
+  };
+
+  const getUpcomingSpecialEvents = (specialEvents, currentYm, limit = 3) => {
+    const list = Array.isArray(specialEvents) ? specialEvents : [];
+    const baseYm = /^\d{4}-\d{2}$/.test(String(currentYm || "")) ? String(currentYm) : "";
+    return list
+      .filter((ev) => ev && String(ev.target_month || "") >= baseYm)
+      .slice()
+      .sort((a, b) => String(a.target_month || "").localeCompare(String(b.target_month || "")))
+      .slice(0, Math.max(1, limit));
+  };
+
+  const resolveMonthlyWealthUpsertFallback = (
+    errorMessage,
+    current = { includeNisa: true, includeSpotMemo: true, includeWealthV6: true }
+  ) => {
+    const msg = String(errorMessage || "").toLowerCase();
+    const includeNisa = current?.includeNisa !== false;
+    const includeSpotMemo = current?.includeSpotMemo !== false;
+    const includeWealthV6 = current?.includeWealthV6 !== false;
+
+    const missingNisa = includeNisa && (msg.includes("nisa_principal") || msg.includes("nisa_balance") || msg.includes("nisa_"));
+    const missingSpotMemo = includeSpotMemo && msg.includes("spot_memo");
+    const missingWealthV6 = includeWealthV6 && (msg.includes("stock_balance") || msg.includes("scholarship_debt"));
+
+    if (!missingNisa && !missingSpotMemo && !missingWealthV6) {
+      return { shouldRetry: false, includeNisa, includeSpotMemo, includeWealthV6 };
+    }
+    return {
+      shouldRetry: true,
+      includeNisa: missingNisa ? false : includeNisa,
+      includeSpotMemo: missingSpotMemo ? false : includeSpotMemo,
+      includeWealthV6: missingWealthV6 ? false : includeWealthV6,
+    };
+  };
+
+  const mergeMonthlyWealthFromRow = (row, localEntry) => {
+    const hasDbStock = Boolean(row) && Object.prototype.hasOwnProperty.call(row, "stock_balance");
+    const hasDbDebt = Boolean(row) && Object.prototype.hasOwnProperty.call(row, "scholarship_debt");
+    const dbHasWealthColumns = hasDbStock && hasDbDebt;
+
+    const localStock = Math.max(0, toSignedInt(localEntry?.stockBalance));
+    const localDebt = Math.max(0, toSignedInt(localEntry?.scholarshipDebt));
+
+    if (!dbHasWealthColumns) {
+      return {
+        stockBalance: hasDbStock ? Math.max(0, toSignedInt(row.stock_balance)) : localStock,
+        scholarshipDebt: hasDbDebt ? Math.max(0, toSignedInt(row.scholarship_debt)) : localDebt,
+        dbHasWealthColumns: false,
+        needsBackfill: false,
+      };
+    }
+
+    const dbStock = Math.max(0, toSignedInt(row.stock_balance));
+    const dbDebt = Math.max(0, toSignedInt(row.scholarship_debt));
+    const canBackfill =
+      dbStock === 0 &&
+      dbDebt === 0 &&
+      Boolean(localEntry?.pendingSync) &&
+      (localStock > 0 || localDebt > 0);
+
+    if (canBackfill) {
+      return {
+        stockBalance: localStock,
+        scholarshipDebt: localDebt,
+        dbHasWealthColumns: true,
+        needsBackfill: true,
+      };
+    }
+
+    return {
+      stockBalance: dbStock,
+      scholarshipDebt: dbDebt,
+      dbHasWealthColumns: true,
+      needsBackfill: false,
+    };
+  };
+
   return {
     toSignedInt,
     normalizeCardName,
@@ -571,6 +725,11 @@
     resolveCurrentMonthGoal,
     resolveDefaultChatScope,
     resolveAiReportUpsertFallback,
+    WEALTH_CONSTITUTION,
+    calcWealthMetrics,
+    getUpcomingSpecialEvents,
+    resolveMonthlyWealthUpsertFallback,
+    mergeMonthlyWealthFromRow,
     DEFAULT_FIXED_COST_MASTERS,
     ACCOUNT_RULES,
     summarizeFixedCostMasters,

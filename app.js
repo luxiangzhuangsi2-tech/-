@@ -15,6 +15,7 @@
     fixedMasters: "kakeibo_fixed_cost_masters_v1",
     spotMemos: "kakeibo_spot_memos_v1",
     nisaBalances: "kakeibo_nisa_balances_v1",
+    wealthV6: "kakeibo_wealth_v6_v1",
     wasteAmounts: "kakeibo_waste_amounts_v1",
     customPrompt: "kakeibo_ai_custom_prompt_v1",
     initFlag: "kakeibo_initialized_v1",
@@ -41,7 +42,7 @@
       month: "2026-11",
       income: { salary: 200000, transport: 6000, other: 0 },
       expense: { household: 100000, scholarship: 25000, rakutenCard: 30000, paypayCard: 12000, spot: 0, spotMemo: "" },
-      balances: { smbc: 50000, resona: 100000, rakuten: 42000, nisaPrincipal: 0, nisaBalance: 0 },
+      balances: { smbc: 50000, resona: 100000, rakuten: 42000, nisaPrincipal: 0, nisaBalance: 0, stockBalance: 0, scholarshipDebt: 0 },
       memo: "サンプルデータ（後から実際の確定値に上書き可能）",
       updatedAt: new Date().toISOString(),
     },
@@ -65,6 +66,7 @@
   let currentUser = null;
   let isCloudMode = false;
   let dbMissingNisaColumns = false;
+  let dbMissingWealthV6Columns = false;
   let dbMissingCurrentGoalColumn = false;
 
   const $ = (id) => document.getElementById(id);
@@ -81,6 +83,28 @@
     tabContents: document.querySelectorAll(".tab-content"),
 
     // 年次分析・月次診断
+    wealthPhaseBadge: $("wealth-phase-badge"),
+    wealthRunwayMonths: $("wealth-runway-months"),
+    wealthRunwaySub: $("wealth-runway-sub"),
+    wealthEnoughPct: $("wealth-enough-pct"),
+    wealthEnoughDiff: $("wealth-enough-diff"),
+    wealthDefensePct: $("wealth-defense-pct"),
+    wealthDefenseSub: $("wealth-defense-sub"),
+    wealthBarLabel: $("wealth-bar-label"),
+    wealthProgressBar: $("wealth-progress-bar"),
+    wealthGrossAssets: $("wealth-gross-assets"),
+    wealthScholarshipDebt: $("wealth-scholarship-debt"),
+    wealthNetWorth: $("wealth-net-worth"),
+    wealthBucketDefenseVal: $("wealth-bucket-defense-val"),
+    wealthBucketDefenseBar: $("wealth-bucket-defense-bar"),
+    wealthBucketTravelVal: $("wealth-bucket-travel-val"),
+    wealthBucketTravelBar: $("wealth-bucket-travel-bar"),
+    wealthCoreBar: $("wealth-core-bar"),
+    wealthConvBar: $("wealth-conv-bar"),
+    wealthInvestStatus: $("wealth-invest-status"),
+    specialEventsAlert: $("special-events-alert"),
+    specialEventsAlertText: $("special-events-alert-text"),
+    btnGotoRulesEvents: $("btn-goto-rules-events"),
     cockpitMonthLabel: $("cockpit-month-label"),
     cockpitSalaryMode: $("cockpit-salary-mode"),
     cockpitGoalSource: $("cockpit-goal-source"),
@@ -156,7 +180,10 @@
     balRakuten: $("bal-rakuten"),
     balNisaPrincipal: $("bal-nisa-principal"),
     balNisa: $("bal-nisa"),
+    balStock: $("bal-stock"),
+    balScholarshipDebt: $("bal-scholarship-debt"),
     nisaSyncNotice: $("nisa-sync-notice"),
+    wealthV6SyncNotice: $("wealth-v6-sync-notice"),
     inputMemo: $("input-memo"),
     liveIncome: $("live-income"),
     liveExpense: $("live-expense"),
@@ -301,6 +328,9 @@
     const bankAssets = (rec.balances?.smbc || 0) + (rec.balances?.resona || 0) + (rec.balances?.rakuten || 0);
     const nisaBalance = rec.balances?.nisaBalance || 0;
     const nisaPrincipal = rec.balances?.nisaPrincipal || 0;
+    const stockBalance = rec.balances?.stockBalance || 0;
+    const scholarshipDebt = rec.balances?.scholarshipDebt || 0;
+    const totalAssets = bankAssets + nisaBalance + stockBalance;
     return {
       totalIncome,
       totalExpense,
@@ -309,7 +339,10 @@
       nisaBalance,
       nisaPrincipal,
       nisaGain: nisaBalance - nisaPrincipal,
-      totalAssets: bankAssets + nisaBalance,
+      stockBalance,
+      scholarshipDebt,
+      totalAssets,
+      netWorth: totalAssets - scholarshipDebt,
     };
   };
 
@@ -374,6 +407,31 @@
     }
   };
 
+  const readLocalWealthV6 = () => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.wealthV6) || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeLocalWealthV6 = (month, stockBalance, scholarshipDebt, pendingSync = false) => {
+    const map = readLocalWealthV6();
+    map[month] = {
+      stockBalance: toNonNegativeInt(stockBalance),
+      scholarshipDebt: toNonNegativeInt(scholarshipDebt),
+      pendingSync: Boolean(pendingSync),
+    };
+    localStorage.setItem(STORAGE_KEYS.wealthV6, JSON.stringify(map));
+  };
+
+  const updateWealthV6SyncNotice = () => {
+    if (el.wealthV6SyncNotice) {
+      el.wealthV6SyncNotice.hidden = !(isCloudMode && dbMissingWealthV6Columns);
+    }
+  };
+
   const getDefaultFixedMasters = () => JSON.parse(JSON.stringify(window.KakeiboLogic.DEFAULT_FIXED_COST_MASTERS));
 
   const dbRowToFixedMaster = (row) => ({
@@ -402,7 +460,9 @@
   const dbRowToMonthly = (row) => {
     const localSpotMemos = readLocalSpotMemos();
     const localNisaMap = readLocalNisaBalances();
+    const localWealthMap = readLocalWealthV6();
     const nisaMerged = window.KakeiboLogic.mergeMonthlyNisaFromRow(row, localNisaMap[row.month]);
+    const wealthMerged = window.KakeiboLogic.mergeMonthlyWealthFromRow(row, localWealthMap[row.month]);
     return {
       month: row.month,
       income: { salary: row.salary ?? 0, transport: row.transport ?? 0, other: row.other_income ?? 0 },
@@ -420,13 +480,15 @@
         rakuten: row.rakuten_balance ?? 0,
         nisaPrincipal: nisaMerged.nisaPrincipal,
         nisaBalance: nisaMerged.nisaBalance,
+        stockBalance: wealthMerged.stockBalance,
+        scholarshipDebt: wealthMerged.scholarshipDebt,
       },
       memo: row.memo || "",
       updatedAt: row.updated_at || new Date().toISOString(),
     };
   };
 
-  const monthlyToDbRow = (rec, includeNisa = true, includeSpotMemo = true) => {
+  const monthlyToDbRow = (rec, includeNisa = true, includeSpotMemo = true, includeWealthV6 = true) => {
     const row = {
       user_id: currentUser.id,
       month: rec.month,
@@ -450,6 +512,10 @@
     }
     if (includeSpotMemo) {
       row.spot_memo = rec.expense.spotMemo || "";
+    }
+    if (includeWealthV6) {
+      row.stock_balance = rec.balances.stockBalance || 0;
+      row.scholarship_debt = rec.balances.scholarshipDebt || 0;
     }
     return row;
   };
@@ -597,11 +663,17 @@
 
     const monthlyRows = mRes.data || [];
     const localNisaMap = readLocalNisaBalances();
+    const localWealthMap = readLocalWealthV6();
     dbMissingNisaColumns =
       monthlyRows.length > 0 &&
       (!Object.prototype.hasOwnProperty.call(monthlyRows[0], "nisa_principal") ||
         !Object.prototype.hasOwnProperty.call(monthlyRows[0], "nisa_balance"));
+    dbMissingWealthV6Columns =
+      monthlyRows.length > 0 &&
+      (!Object.prototype.hasOwnProperty.call(monthlyRows[0], "stock_balance") ||
+        !Object.prototype.hasOwnProperty.call(monthlyRows[0], "scholarship_debt"));
     updateNisaSyncNotice();
+    updateWealthV6SyncNotice();
 
     records = monthlyRows.map(dbRowToMonthly);
 
@@ -616,6 +688,21 @@
             .eq("month", row.month);
           if (!backfillErr) {
             writeLocalNisaBalance(row.month, merged.nisaPrincipal, merged.nisaBalance, false);
+          }
+        }
+      }
+    }
+    if (!dbMissingWealthV6Columns && monthlyRows.length > 0) {
+      for (const row of monthlyRows) {
+        const mergedW = window.KakeiboLogic.mergeMonthlyWealthFromRow(row, localWealthMap[row.month]);
+        if (mergedW.needsBackfill) {
+          const { error: backfillErr } = await supabaseClient
+            .from("monthly_records")
+            .update({ stock_balance: mergedW.stockBalance, scholarship_debt: mergedW.scholarshipDebt })
+            .eq("user_id", currentUser.id)
+            .eq("month", row.month);
+          if (!backfillErr) {
+            writeLocalWealthV6(row.month, mergedW.stockBalance, mergedW.scholarshipDebt, false);
           }
         }
       }
@@ -960,7 +1047,60 @@
         : "");
   };
 
+  const renderWealthDashboard = () => {
+    if (!el.wealthRunwayMonths) return;
+    const latest = records.length > 0 ? records[records.length - 1] : null;
+    const m = window.KakeiboLogic.calcWealthMetrics(latest);
+
+    el.wealthPhaseBadge.textContent = m.phaseLabel;
+    el.wealthRunwayMonths.textContent = `${m.runwayMonths.toFixed(1)} ヶ月`;
+    el.wealthRunwaySub.textContent = `現金 ${formatYen(m.cashTotal)} ÷ 月生活費 ${formatYen(window.KakeiboLogic.WEALTH_CONSTITUTION.monthlyBase)}`;
+    el.wealthEnoughPct.textContent = `${m.enoughPercent.toFixed(1)} %`;
+    el.wealthEnoughDiff.textContent = m.enoughDiff > 0 ? `あと ${formatYen(m.enoughDiff)} で満喫旅へ` : "🎉 目標達成！旅の計画を立てよう";
+    el.wealthDefensePct.textContent = `${m.defensePercent.toFixed(1)} %`;
+    el.wealthDefenseSub.textContent = m.defenseDiff === 0 ? "✅ 6ヶ月防衛ライン達成！" : `目標 ${formatYen(m.defenseGoal)}（あと ${formatYen(m.defenseDiff)}）`;
+    el.wealthBarLabel.textContent = `${formatYen(m.cashTotal)} / ${formatYen(m.enoughGoal)}`;
+    el.wealthProgressBar.style.width = `${m.enoughPercent}%`;
+
+    el.wealthGrossAssets.textContent = formatYen(m.grossAssets);
+    el.wealthScholarshipDebt.textContent = `-${formatYen(m.scholarshipDebt)}`;
+    el.wealthNetWorth.textContent = formatYen(m.netWorth, m.netWorth < 0);
+    el.wealthNetWorth.className = `kpi-value ${m.netWorth >= 0 ? "surplus" : "expense"}`;
+
+    el.wealthBucketDefenseVal.textContent = `${formatYen(m.defenseBucket)} / ${formatYen(m.defenseGoal)}`;
+    el.wealthBucketDefenseBar.style.width = `${m.defenseBucketPercent}%`;
+    el.wealthBucketTravelVal.textContent = `${formatYen(m.travelBucket)} / ${formatYen(m.travelGoal)}`;
+    el.wealthBucketTravelBar.style.width = `${m.travelBucketPercent}%`;
+
+    el.wealthCoreBar.style.width = `${m.corePercent}%`;
+    el.wealthCoreBar.textContent = m.corePercent >= 15 ? `コア ${m.corePercent.toFixed(0)}%` : "";
+    el.wealthConvBar.style.width = `${m.convictionPercent}%`;
+    el.wealthConvBar.textContent = m.convictionPercent >= 10 ? `確信 ${m.convictionPercent.toFixed(0)}%` : "";
+
+    if (m.investTotal === 0) {
+      el.wealthInvestStatus.textContent = "投資データ未入力（月次入力でNISA・個別株を記録できます）";
+    } else if (m.isConvictionOverLimit) {
+      el.wealthInvestStatus.textContent = `⚠️ 個別株（確信枠）が ${m.convictionPercent}% です（憲法上限20%を超過中・NISA優先推奨）`;
+    } else {
+      el.wealthInvestStatus.textContent = `✅ コア(NISA) ${formatYen(m.nisaBalance)} / 確信枠(個別株) ${formatYen(m.stockBalance)}（上限20%以内）`;
+    }
+
+    if (el.specialEventsAlert && el.specialEventsAlertText) {
+      const currentYm = getTodayString().slice(0, 7);
+      const upcoming = window.KakeiboLogic.getUpcomingSpecialEvents(specialEvents, currentYm, 2);
+      if (upcoming.length > 0) {
+        el.specialEventsAlertText.textContent = upcoming
+          .map((ev) => `【${ev.target_month}】${ev.title}（${formatYen(ev.estimated_amount ?? ev.amount ?? 0)}）`)
+          .join(" ／ ");
+        el.specialEventsAlert.hidden = false;
+      } else {
+        el.specialEventsAlert.hidden = true;
+      }
+    }
+  };
+
   const renderDashboard = () => {
+    renderWealthDashboard();
     renderCurrentMonthCockpit();
     updateSelectors();
     const selectedYear = el.analysisYear.value;
@@ -991,7 +1131,9 @@
       const lt = calcRecordTotals(latest);
       el.kpiLatestAssets.textContent = formatYen(lt.totalAssets);
       el.kpiLatestMonth.textContent = `対象月: ${latest.month}（銀行計 ${formatYen(lt.bankAssets)}）`;
-      el.kpiLatestNisa.textContent = `NISA評価額: ${formatYen(lt.nisaBalance)}（損益 ${formatYen(lt.nisaGain, true)}）`;
+      el.kpiLatestNisa.textContent = lt.stockBalance > 0
+        ? `NISA: ${formatYen(lt.nisaBalance)}（損益 ${formatYen(lt.nisaGain, true)}）＋株 ${formatYen(lt.stockBalance)}`
+        : `NISA評価額: ${formatYen(lt.nisaBalance)}（損益 ${formatYen(lt.nisaGain, true)}）`;
     } else {
       el.kpiLatestAssets.textContent = "¥0";
       el.kpiLatestMonth.textContent = "対象月: データなし";
@@ -1320,7 +1462,8 @@
       toNonNegativeInt(el.balSmbc.value) +
       toNonNegativeInt(el.balResona.value) +
       toNonNegativeInt(el.balRakuten.value) +
-      toNonNegativeInt(el.balNisa.value);
+      toNonNegativeInt(el.balNisa.value) +
+      toNonNegativeInt(el.balStock?.value);
 
     el.liveIncome.textContent = formatYen(income);
     el.liveExpense.textContent = formatYen(expense);
@@ -1367,6 +1510,8 @@
     el.balRakuten.value = src.balances?.rakuten ?? 0;
     el.balNisaPrincipal.value = src.balances?.nisaPrincipal ?? 0;
     el.balNisa.value = src.balances?.nisaBalance ?? 0;
+    if (el.balStock) el.balStock.value = src.balances?.stockBalance ?? 0;
+    if (el.balScholarshipDebt) el.balScholarshipDebt.value = src.balances?.scholarshipDebt ?? 0;
     updateLiveSummary();
     showToast(`${src.month} の数値をコピーしました（金額を確認して保存してください）`);
   };
@@ -1375,8 +1520,8 @@
     el.form.reset();
     el.inputMonth.value = getTodayString().slice(0, 7);
     el.outHousehold.value = BUDGET.householdCash;
-    [el.inSalary, el.inTransport, el.inOther, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisaPrincipal, el.balNisa].forEach(
-      (i) => (i.value = 0)
+    [el.inSalary, el.inTransport, el.inOther, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisaPrincipal, el.balNisa, el.balStock, el.balScholarshipDebt].forEach(
+      (i) => { if (i) i.value = 0; }
     );
     el.outSpotMemo.value = "";
     el.inputMemo.value = "";
@@ -1444,6 +1589,8 @@
     el.balRakuten.value = rec.balances?.rakuten ?? 0;
     el.balNisaPrincipal.value = rec.balances?.nisaPrincipal ?? 0;
     el.balNisa.value = rec.balances?.nisaBalance ?? 0;
+    if (el.balStock) el.balStock.value = rec.balances?.stockBalance ?? 0;
+    if (el.balScholarshipDebt) el.balScholarshipDebt.value = rec.balances?.scholarshipDebt ?? 0;
     el.inputMemo.value = rec.memo || "";
     el.formTitle.textContent = `月次データの編集（${rec.month}）`;
     updateLiveSummary();
@@ -1519,6 +1666,8 @@
         rakuten: toNonNegativeInt(el.balRakuten.value),
         nisaPrincipal: toNonNegativeInt(el.balNisaPrincipal.value),
         nisaBalance: toNonNegativeInt(el.balNisa.value),
+        stockBalance: toNonNegativeInt(el.balStock?.value),
+        scholarshipDebt: toNonNegativeInt(el.balScholarshipDebt?.value),
       },
       memo: el.inputMemo.value.trim(),
       updatedAt: new Date().toISOString(),
@@ -1528,25 +1677,34 @@
 
     let includeNisa = true;
     let includeSpotMemo = true;
+    let includeWealthV6 = true;
     if (isCloudMode) {
       let error = null;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
         const res = await supabaseClient
           .from("monthly_records")
-          .upsert(monthlyToDbRow(newRecord, includeNisa, includeSpotMemo), { onConflict: "user_id,month" });
+          .upsert(monthlyToDbRow(newRecord, includeNisa, includeSpotMemo, includeWealthV6), { onConflict: "user_id,month" });
         error = res.error;
         if (!error) break;
-        const next = window.KakeiboLogic.resolveMonthlyUpsertFallback(error.message, { includeNisa, includeSpotMemo });
+        const next = window.KakeiboLogic.resolveMonthlyWealthUpsertFallback(error.message, {
+          includeNisa,
+          includeSpotMemo,
+          includeWealthV6,
+        });
         if (!next.shouldRetry) break;
         includeNisa = next.includeNisa;
         includeSpotMemo = next.includeSpotMemo;
+        includeWealthV6 = next.includeWealthV6;
       }
       if (error) return alert(`保存に失敗しました: ${error.message}`);
       dbMissingNisaColumns = !includeNisa;
+      dbMissingWealthV6Columns = !includeWealthV6;
       updateNisaSyncNotice();
+      updateWealthV6SyncNotice();
     }
 
     writeLocalNisaBalance(month, newRecord.balances.nisaPrincipal, newRecord.balances.nisaBalance, isCloudMode && !includeNisa);
+    writeLocalWealthV6(month, newRecord.balances.stockBalance, newRecord.balances.scholarshipDebt, isCloudMode && !includeWealthV6);
 
     const idx = records.findIndex((r) => r.month === month);
     if (idx >= 0) records[idx] = newRecord;
@@ -2121,6 +2279,8 @@
       fixedCostMasters,
       fixedCostSummary: window.KakeiboLogic.summarizeFixedCostMasters(fixedCostMasters),
       accountRules: window.KakeiboLogic.ACCOUNT_RULES,
+      wealthConstitution: window.KakeiboLogic.WEALTH_CONSTITUTION,
+      wealthMetrics: window.KakeiboLogic.calcWealthMetrics(records.length > 0 ? records[records.length - 1] : null),
       upcomingSpecialEvents,
     };
   };
@@ -2543,22 +2703,29 @@
           if (importedMonthly.length) {
             let includeNisa = true;
             let includeSpotMemo = true;
+            let includeWealthV6 = true;
             let error = null;
-            for (let attempt = 0; attempt < 3; attempt += 1) {
+            for (let attempt = 0; attempt < 4; attempt += 1) {
               const res = await supabaseClient
                 .from("monthly_records")
-                .insert(importedMonthly.map((r) => monthlyToDbRow(r, includeNisa, includeSpotMemo)));
+                .insert(importedMonthly.map((r) => monthlyToDbRow(r, includeNisa, includeSpotMemo, includeWealthV6)));
               error = res.error;
               if (!error) break;
-              const next = window.KakeiboLogic.resolveMonthlyUpsertFallback(error.message, { includeNisa, includeSpotMemo });
+              const next = window.KakeiboLogic.resolveMonthlyWealthUpsertFallback(error.message, {
+                includeNisa,
+                includeSpotMemo,
+                includeWealthV6,
+              });
               if (!next.shouldRetry) break;
               includeNisa = next.includeNisa;
               includeSpotMemo = next.includeSpotMemo;
+              includeWealthV6 = next.includeWealthV6;
             }
             if (error) throw new Error(error.message);
             importedMonthly.forEach((r) => {
               writeLocalSpotMemo(r.month, r.expense?.spotMemo || "");
               writeLocalNisaBalance(r.month, r.balances?.nisaPrincipal ?? 0, r.balances?.nisaBalance ?? 0, !includeNisa);
+              writeLocalWealthV6(r.month, r.balances?.stockBalance ?? 0, r.balances?.scholarshipDebt ?? 0, !includeWealthV6);
             });
           }
           if (importedDaily.length) {
@@ -2605,7 +2772,7 @@
     if (isCloudMode) {
       await supabaseClient.from("monthly_records").delete().eq("user_id", currentUser.id);
       await supabaseClient.from("daily_records").delete().eq("user_id", currentUser.id);
-      const { error } = await supabaseClient.from("monthly_records").insert(sample.map((r) => monthlyToDbRow(r, false, false)));
+      const { error } = await supabaseClient.from("monthly_records").insert(sample.map((r) => monthlyToDbRow(r, false, false, false)));
       if (error) return alert(`リセットに失敗しました: ${error.message}`);
       await loadCloudData();
     } else {
@@ -2685,8 +2852,8 @@
       resetAiChat();
     });
 
-    [el.inSalary, el.inTransport, el.inOther, el.outHousehold, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisa].forEach(
-      (i) => i.addEventListener("input", updateLiveSummary)
+    [el.inSalary, el.inTransport, el.inOther, el.outHousehold, el.outScholarship, el.outRakuten, el.outPaypay, el.outSpot, el.balSmbc, el.balResona, el.balRakuten, el.balNisa, el.balStock].forEach(
+      (i) => { if (i) i.addEventListener("input", updateLiveSummary); }
     );
 
     el.form.addEventListener("submit", handleFormSubmit);
@@ -2825,6 +2992,9 @@
     }
 
     el.btnExportJson.addEventListener("click", handleExportJson);
+    if (el.btnGotoRulesEvents) {
+      el.btnGotoRulesEvents.addEventListener("click", () => switchTab("rules"));
+    }
     el.btnImportTrigger.addEventListener("click", () => el.inputImportJson.click());
     el.inputImportJson.addEventListener("change", handleImportJson);
     el.btnRestoreSample.addEventListener("click", handleRestoreSample);

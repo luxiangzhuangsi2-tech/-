@@ -459,7 +459,87 @@ test("週次チェック＆今月目標分離の契約チェック: AIコンテ�
   assert.match(fnCode, /chatScope === "weekly"/);
   assert.match(fnCode, /current_month_goal/);
   assert.match(fnCode, /isWeeklyScope\s*\?\s*String\(existingReport\?\.next_month_goal/);
+  assert.match(fnCode, /wealthConstitution/);
+  assert.match(fnCode, /wealthMetrics/);
 });
+
+test("calcWealthMetrics: 自由の月数・286万達成率・バケツ・純資産・投資20%上限を正しく計算する", () => {
+  const m = logic.calcWealthMetrics({
+    balances: {
+      smbc: 216569,
+      resona: 133010,
+      rakuten: 3308,
+      nisaBalance: 100881,
+      stockBalance: 20000,
+      scholarshipDebt: 4265222,
+    },
+  });
+  assert.equal(m.cashTotal, 352887);
+  assert.equal(m.runwayMonths, 2.1);
+  assert.equal(m.enoughPercent, 12.3);
+  assert.equal(m.defenseBucket, 352887);
+  assert.equal(m.travelBucket, 0);
+  assert.equal(m.grossAssets, 473768);
+  assert.equal(m.netWorth, 473768 - 4265222);
+  assert.equal(m.isConvictionOverLimit, false);
+
+  const over = logic.calcWealthMetrics({
+    balances: { smbc: 2860000, resona: 0, rakuten: 0, nisaBalance: 70000, stockBalance: 30000, scholarshipDebt: 0 },
+  });
+  assert.equal(over.enoughPercent, 100);
+  assert.equal(over.defenseBucket, 1360000);
+  assert.equal(over.travelBucket, 1500000);
+  assert.equal(over.convictionPercent, 30);
+  assert.equal(over.isConvictionOverLimit, true);
+});
+
+test("getUpcomingSpecialEvents: 当月以降の直近特別支出を昇順で取得する", () => {
+  const events = [
+    { target_month: "2026-10", title: "過去イベント", estimated_amount: 5000 },
+    { target_month: "2027-10", title: "Google AIプロ", estimated_amount: 14500 },
+    { target_month: "2026-12", title: "年末予備費", estimated_amount: 20000 },
+  ];
+  const res = logic.getUpcomingSpecialEvents(events, "2026-12", 2);
+  assert.equal(res.length, 2);
+  assert.equal(res[0].title, "年末予備費");
+  assert.equal(res[1].title, "Google AIプロ");
+});
+
+test("Wealth V6保存フォールバック＆読込マージ: stock_balance/scholarship_debt列が未作成でもエラー停止せず退避・バックフィルできること", () => {
+  const step1 = logic.resolveMonthlyWealthUpsertFallback(
+    "Could not find the 'stock_balance' column of 'monthly_records' in the schema cache",
+    { includeNisa: true, includeSpotMemo: true, includeWealthV6: true }
+  );
+  assert.deepEqual(step1, {
+    shouldRetry: true,
+    includeNisa: true,
+    includeSpotMemo: true,
+    includeWealthV6: false,
+  });
+
+  const noCol = logic.mergeMonthlyWealthFromRow(
+    { month: "2026-12", smbc_balance: 200000 },
+    { stockBalance: 18000, scholarshipDebt: 4200000, pendingSync: true }
+  );
+  assert.deepEqual(noCol, {
+    stockBalance: 18000,
+    scholarshipDebt: 4200000,
+    dbHasWealthColumns: false,
+    needsBackfill: false,
+  });
+
+  const backfill = logic.mergeMonthlyWealthFromRow(
+    { month: "2026-12", stock_balance: 0, scholarship_debt: 0 },
+    { stockBalance: 18000, scholarshipDebt: 4200000, pendingSync: true }
+  );
+  assert.deepEqual(backfill, {
+    stockBalance: 18000,
+    scholarshipDebt: 4200000,
+    dbHasWealthColumns: true,
+    needsBackfill: true,
+  });
+});
+
 
 
 

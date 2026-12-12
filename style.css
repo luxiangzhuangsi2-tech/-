@@ -1229,3 +1229,120 @@ body {
   accent-color: var(--primary);
 }
 
+/* Wealth Day ランウェイ・純資産・バケツ・投資配分 */
+.wealth-card {
+  border-left: 4px solid var(--primary);
+}
+
+.wealth-networth-card {
+  border-left: 4px solid var(--asset);
+}
+
+.wealth-kpi-grid {
+  margin-bottom: 12px;
+}
+
+.kpi-card.soft {
+  background: #f8fafc;
+  box-shadow: none;
+}
+
+.kpi-value.primary-c {
+  color: var(--primary);
+}
+
+.wealth-progress-wrap {
+  margin-top: 4px;
+}
+
+.wealth-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.wealth-progress-track {
+  width: 100%;
+  height: 12px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.wealth-progress-track.slim {
+  height: 9px;
+}
+
+.wealth-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #2563eb, #10b981);
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.wealth-progress-fill.defense {
+  background: var(--income);
+}
+
+.wealth-milestones {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.wealth-split-bar {
+  display: flex;
+  height: 20px;
+  border-radius: 999px;
+  overflow: hidden;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: #e2e8f0;
+  margin: 6px 0;
+}
+
+.wealth-split-core {
+  background: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.wealth-split-conv {
+  background: #d97706;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.special-alert-card {
+  padding: 12px 16px;
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.special-alert-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.special-alert-text {
+  font-size: 0.85rem;
+  color: #78350f;
+}
+
+

@@ -202,4 +202,36 @@ test.describe("家計簿アプリ E2Eテスト", () => {
     await expect(page.locator("#btn-ai-chat-start")).toContainText("月末振り返りを始める");
     await expect(page.locator("#btn-ai-chat-finalize")).toContainText("来月の目標を確定する");
   });
+
+  test("Wealth Day連携: 自由の月数・純資産・個別株・奨学金残高・お金の憲法が連動して表示される", async ({ page }) => {
+    await enableLocalMode(page);
+    await page.goto("/");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+
+    // 月次入力で銀行残高・NISA・個別株・奨学金残高を入力して保存
+    await page.click('.tab-btn[data-tab="entry"]');
+    await page.fill("#input-month", "2026-12");
+    await page.fill("#bal-smbc", "216569");
+    await page.fill("#bal-resona", "133010");
+    await page.fill("#bal-rakuten", "3308");
+    await page.fill("#bal-nisa", "100881");
+    await page.fill("#bal-stock", "20000");
+    await page.fill("#bal-scholarship-debt", "4265222");
+    await page.click("#btn-save");
+
+    // 年次分析タブで自由の月数・286万円達成率・純資産・投資配分が即時反映されること
+    await page.click('.tab-btn[data-tab="dashboard"]');
+    await expect(page.locator("#wealth-runway-months")).toContainText("2.1 ヶ月");
+    await expect(page.locator("#wealth-enough-pct")).toContainText("12.3 %");
+    await expect(page.locator("#wealth-gross-assets")).toContainText("473,768");
+    await expect(page.locator("#wealth-scholarship-debt")).toContainText("4,265,222");
+    await expect(page.locator("#wealth-net-worth")).toContainText("-¥3,791,454");
+    await expect(page.locator("#wealth-invest-status")).toContainText("上限20%以内");
+
+    // 設定タブに「4. 自分用お金の憲法」が表示されること
+    await page.click('.tab-btn[data-tab="rules"]');
+    await expect(page.locator("#tab-rules")).toContainText("自分用お金の憲法");
+    await expect(page.locator("#tab-rules")).toContainText("286万円");
+  });
 });

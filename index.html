@@ -82,6 +82,109 @@
           </div>
         </div>
 
+        <!-- 自由の月数（現金ランウェイ）＆ 286万円ゴール -->
+        <div class="card wealth-card" id="wealth-runway-card">
+          <div class="card-header">
+            <h3>🗽 自由の月数（現金ランウェイ）＆「十分」286万円ゴール</h3>
+            <span class="badge-mode" id="wealth-phase-badge">守りの土台づくり</span>
+          </div>
+          <div class="kpi-grid wealth-kpi-grid">
+            <div class="kpi-card soft">
+              <div class="kpi-label">今の自由の月数（現金のみ）</div>
+              <div class="kpi-value primary-c" id="wealth-runway-months">0.0 ヶ月</div>
+              <div class="kpi-sub" id="wealth-runway-sub">現金 ¥0 ÷ 月生活費 ¥171,865</div>
+            </div>
+            <div class="kpi-card soft">
+              <div class="kpi-label">「十分（286万円）」達成率</div>
+              <div class="kpi-value" id="wealth-enough-pct">0.0 %</div>
+              <div class="kpi-sub" id="wealth-enough-diff">あと ¥2,860,000 で満喫旅へ</div>
+            </div>
+            <div class="kpi-card soft">
+              <div class="kpi-label">生活費 6ヶ月防衛ライン</div>
+              <div class="kpi-value income" id="wealth-defense-pct">0.0 %</div>
+              <div class="kpi-sub" id="wealth-defense-sub">目標 ¥1,360,000（まずはここ！）</div>
+            </div>
+          </div>
+          <div class="wealth-progress-wrap">
+            <div class="wealth-progress-meta">
+              <span>ステップ進捗（防衛3ヶ月 52万 → 防衛6ヶ月 136万 → 満喫旅 286万）</span>
+              <strong id="wealth-bar-label">¥0 / ¥2,860,000</strong>
+            </div>
+            <div class="wealth-progress-track">
+              <div class="wealth-progress-fill" id="wealth-progress-bar" style="width: 0%"></div>
+            </div>
+            <div class="wealth-milestones">
+              <span>0円</span>
+              <span>🛡 52万 (3ヶ月)</span>
+              <span>🛡 136万 (6ヶ月)</span>
+              <span>✈️ 286万 (十分)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 純資産（負債差引）・現金バケツ・投資配分 -->
+        <div class="card wealth-networth-card" id="wealth-networth-card">
+          <div class="card-header">
+            <h3>⚖️ 純資産（負債差引）＆ 現金バケツ ＆ 投資配分</h3>
+            <span class="badge-mode">コア＆確信型</span>
+          </div>
+          <div class="kpi-grid wealth-kpi-grid">
+            <div class="kpi-card soft">
+              <div class="kpi-label">プラス資産（現金＋投資）</div>
+              <div class="kpi-value income" id="wealth-gross-assets">¥0</div>
+            </div>
+            <div class="kpi-card soft">
+              <div class="kpi-label">マイナス負債（奨学金残高）</div>
+              <div class="kpi-value expense" id="wealth-scholarship-debt">-¥0</div>
+              <div class="kpi-sub">超低金利のため通常返済優先</div>
+            </div>
+            <div class="kpi-card soft">
+              <div class="kpi-label">純資産（Net Worth）</div>
+              <div class="kpi-value" id="wealth-net-worth">¥0</div>
+            </div>
+          </div>
+          <div class="cockpit-top-grid" style="margin-bottom: 10px;">
+            <div class="kpi-card soft">
+              <div class="wealth-progress-meta">
+                <strong>🛡 ① 生活防衛資金バケツ</strong>
+                <span id="wealth-bucket-defense-val">¥0 / ¥1,360,000</span>
+              </div>
+              <div class="wealth-progress-track slim">
+                <div class="wealth-progress-fill defense" id="wealth-bucket-defense-bar" style="width: 0%"></div>
+              </div>
+            </div>
+            <div class="kpi-card soft">
+              <div class="wealth-progress-meta">
+                <strong>✈️ ② 満喫旅行バケツ</strong>
+                <span id="wealth-bucket-travel-val">¥0 / ¥1,500,000</span>
+              </div>
+              <div class="wealth-progress-track slim">
+                <div class="wealth-progress-fill" id="wealth-bucket-travel-bar" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+          <div class="wealth-progress-meta">
+            <strong>📊 投資配分：コア（NISA）vs 確信枠（個別株）</strong>
+            <span>上限ルール：確信枠20%以内</span>
+          </div>
+          <div class="wealth-split-bar">
+            <div class="wealth-split-core" id="wealth-core-bar" style="width: 100%">コア 100%</div>
+            <div class="wealth-split-conv" id="wealth-conv-bar" style="width: 0%"></div>
+          </div>
+          <div class="kpi-sub" id="wealth-invest-status">投資データ未入力（月次入力でNISA・個別株を記録できます）</div>
+        </div>
+
+        <!-- 直近の特別支出予定アラート -->
+        <div class="card special-alert-card" id="special-events-alert" hidden>
+          <div class="special-alert-inner">
+            <div class="special-alert-text">
+              <span class="goal-source-badge weekly" style="margin-left:0;margin-right:6px;">📅 特別支出アラート</span>
+              <span id="special-events-alert-text"></span>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline" id="btn-goto-rules-events">設定タブで確認 →</button>
+          </div>
+        </div>
+
         <!-- 今月の目標・週次ペース・あと使えるお金 -->
         <div class="card cockpit-card" id="current-month-cockpit">
           <div class="card-header">
@@ -458,9 +561,20 @@
                     <label for="bal-nisa">④ NISA（時価評価額）</label>
                     <input type="number" id="bal-nisa" min="0" step="1" value="0">
                   </div>
+                  <div class="form-group">
+                    <label for="bal-stock">⑤ 個別株（確信枠：SB/NTT等）</label>
+                    <input type="number" id="bal-stock" min="0" step="1" value="0">
+                  </div>
+                  <div class="form-group">
+                    <label for="bal-scholarship-debt">🎓 奨学金残高（負債）</label>
+                    <input type="number" id="bal-scholarship-debt" min="0" step="1" value="0">
+                  </div>
                 </div>
                 <p class="help-text" id="nisa-sync-notice" hidden style="margin-top:8px;color:#b45309;">
                   ⚠️ Supabase の <code>monthly_records</code> に NISA 列が未作成のため、入力した NISA はこのブラウザ内に一時保存されています。他端末にも同期するには Supabase の SQL Editor で <code>supabase_v2_setup.sql</code> を実行してください。
+                </p>
+                <p class="help-text" id="wealth-v6-sync-notice" hidden style="margin-top:6px;color:#b45309;">
+                  ⚠️ Supabase の <code>monthly_records</code> に <code>stock_balance</code> / <code>scholarship_debt</code> 列が未作成のため、個別株・奨学金残高はこのブラウザ内に一時保存されています（<code>supabase_v6_setup.sql</code> を実行すると同期されます）。
                 </p>
               </fieldset>
 
@@ -557,7 +671,7 @@
         <!-- ペンしろうとの振り返りチャット -->
         <div class="card" id="ai-chat-card">
           <div class="card-header">
-            <h3>🐧 ペンしろうと作戦会議チャット（週次チェック＆月末振り返り）</h3>
+            <h3>🐧 ペンしろうと作戦会議チャット（週次チェック＆月末振り返り） <span class="goal-source-badge inherited" id="ai-constitution-badge">📜 お金の憲法（286万＆7日間ルール）連携中</span></h3>
             <button type="button" class="btn btn-sm btn-outline" id="btn-ai-chat-reset">最初からやり直す</button>
           </div>
           <div class="ai-chat-scope-bar" role="radiogroup" aria-label="作戦会議モード">
@@ -897,6 +1011,22 @@
                 <div class="role-box">
                   <strong>③ 楽天銀行（カード引落専用）</strong>
                   <p>毎月27日のカード引落（基本42,000円＋携帯代＋補填分）に備えて資金を隔離。</p>
+                </div>
+              </div>
+
+              <h3>4. 自分用お金の憲法（Wealth Day 2026-12-12 確定）</h3>
+              <div class="account-roles">
+                <div class="role-box">
+                  <strong>🎯 私の「十分（Enough）」＝ 286万円</strong>
+                  <p>生活費6ヶ月（約136万円）＋旅行予算（150万円）＝合計286万円の自由があり、海外・国内の満喫旅をしながらゆったり過ごせる状態。</p>
+                </div>
+                <div class="role-box">
+                  <strong>📈 投資スタイル（コア＆確信型）</strong>
+                  <p>土台はNISAインデックス。確信枠（ソフトバンク・NTT）は最小単元／投資全体の20%以内とし、最優先は現金ランウェイの増強。</p>
+                </div>
+                <div class="role-box">
+                  <strong>⛈ 嵐の日の約束（暴落時7日間ルール）</strong>
+                  <p>株やNISAが30%以上暴落しても<strong>最低7日間は絶対に売らない</strong>。奨学金（超低金利）は繰り上げ返済を急がず通常返済を維持。</p>
                 </div>
               </div>
             </div>
