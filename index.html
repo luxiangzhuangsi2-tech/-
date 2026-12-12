@@ -13,6 +13,7 @@
   <meta name="theme-color" content="#2563eb">
   <link rel="stylesheet" href="style.css?v=20261206-2">
   <link rel="stylesheet" href="life-hub.css?v=20261212-1">
+  <link rel="stylesheet" href="dojo.css?v=20261213-1">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
@@ -72,6 +73,7 @@
         <button class="tab-btn" data-tab="ai">🤖 AI分析</button>
         <button class="tab-btn" data-tab="rules">⚙️ 設定</button>
         <button class="tab-btn" data-tab="life-hub">🏠 生活ハブ</button>
+        <button class="tab-btn" data-tab="dojo">⚔️ 修行道場</button>
       </div>
     </nav>
 
@@ -1299,6 +1301,13 @@
           </div>
         </div>
       </section>
+
+      <!-- ==========================================
+           タブ6: ペンしろうの毎日IT・Git修行道場
+           ========================================== -->
+      <section id="tab-dojo" class="tab-content dojo-root">
+        <div id="dojo-app-mount"></div>
+      </section>
     </main>
   </div>
 
@@ -1308,5 +1317,8 @@
   <script src="kakeibo-logic.js?v=20261206-2"></script>
   <script src="app.js?v=20261206-2"></script>
   <script src="life-hub.js?v=20261212-1"></script>
+  <script src="dojo-logic.js?v=20261213-1"></script>
+  <script src="dojo-bank.js?v=20261213-1"></script>
+  <script src="dojo.js?v=20261213-1"></script>
 </body>
 </html>

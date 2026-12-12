@@ -1,0 +1,628 @@
+/* ==========================================================================
+   ペンしろうの毎日IT・Git修行道場 - スタイルシート（和風モダン × テック）
+   ========================================================================== */
+
+.dojo-root {
+  --dojo-navy: #0f172a;
+  --dojo-navy-mid: #1e293b;
+  --dojo-sky: #0369a1;
+  --dojo-sky-light: #e0f2fe;
+  --dojo-sky-soft: #f0f9ff;
+  --dojo-amber: #f59e0b;
+  --dojo-amber-dark: #b45309;
+  --dojo-amber-soft: #fffbeb;
+  --dojo-bg: #f8fafc;
+  --dojo-emerald: #059669;
+  --dojo-emerald-soft: #ecfdf5;
+  --dojo-border: #cbd5e1;
+  --dojo-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  font-family: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  padding-bottom: 84px;
+}
+
+/* 道場ヒーローヘッダー＆吹き出し */
+.dojo-hero {
+  background: linear-gradient(135deg, var(--dojo-navy) 0%, #162a45 55%, var(--dojo-sky) 100%);
+  color: #ffffff;
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 14px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+  border-bottom: 4px solid var(--dojo-amber);
+}
+
+.dojo-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.dojo-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dojo-avatar-wrap {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.14);
+  border: 2px solid var(--dojo-amber);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.dojo-title {
+  font-size: 1.12rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.dojo-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.dojo-date-select {
+  background: rgba(15, 23, 42, 0.65);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.dojo-progress-pill {
+  background: var(--dojo-amber);
+  color: var(--dojo-navy);
+  font-weight: 800;
+  font-size: 0.78rem;
+  padding: 4px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.dojo-progress-pill.complete {
+  background: #34d399;
+  color: #064e3b;
+}
+
+/* ペンしろう吹き出し */
+.dojo-speech {
+  position: relative;
+  margin-top: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--dojo-navy);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.5;
+  border-left: 4px solid var(--dojo-amber);
+}
+
+/* 道場サブナビ（PCは上部、スマホは下部固定バー） */
+.dojo-subnav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.dojo-subnav-btn {
+  appearance: none;
+  border: 2px solid var(--dojo-border);
+  background: #ffffff;
+  color: var(--dojo-navy-mid);
+  border-radius: 12px;
+  padding: 10px 8px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 46px;
+  transition: all 0.15s ease;
+}
+
+.dojo-subnav-btn.active {
+  background: var(--dojo-navy);
+  color: #ffffff;
+  border-color: var(--dojo-amber);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.18);
+}
+
+@media (max-width: 640px) {
+  .dojo-subnav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 90;
+    margin-bottom: 0;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    border-top: 2px solid var(--dojo-border);
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.1);
+  }
+  .dojo-subnav-btn {
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.74rem;
+    padding: 6px 4px;
+    min-height: 50px;
+  }
+}
+
+/* 問題切り替えタブ（第1問〜第3問） */
+.dojo-q-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.dojo-q-tab {
+  appearance: none;
+  border: 1.5px solid var(--dojo-border);
+  background: #ffffff;
+  color: var(--dojo-navy-mid);
+  border-radius: 10px;
+  padding: 9px 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  position: relative;
+  min-height: 52px;
+}
+
+.dojo-q-tab.active {
+  border-color: var(--dojo-sky);
+  background: var(--dojo-sky-soft);
+  color: var(--dojo-sky);
+  box-shadow: inset 0 -3px 0 var(--dojo-sky);
+}
+
+.dojo-q-done-badge {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--dojo-emerald-soft);
+  color: var(--dojo-emerald);
+  border: 1px solid #a7f3d0;
+}
+
+.dojo-q-done-badge.wrong {
+  background: var(--dojo-amber-soft);
+  color: var(--dojo-amber-dark);
+  border-color: #fcd34d;
+}
+
+/* 問題カード */
+.dojo-card {
+  background: #ffffff;
+  border: 1px solid var(--dojo-border);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  margin-bottom: 14px;
+}
+
+.dojo-card-badges {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.dojo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--dojo-sky-light);
+  color: var(--dojo-sky);
+}
+
+.dojo-badge.review {
+  background: var(--dojo-amber-soft);
+  color: var(--dojo-amber-dark);
+  border: 1px solid #fcd34d;
+}
+
+.dojo-question-title {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--dojo-navy);
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.dojo-case-box {
+  background: var(--dojo-sky-soft);
+  border: 1px solid #bae6fd;
+  border-left: 4px solid var(--dojo-sky);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: #0c4a6e;
+  margin-bottom: 12px;
+}
+
+.dojo-code-block {
+  background: var(--dojo-navy);
+  color: #e2e8f0;
+  font-family: var(--dojo-mono);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  padding: 12px 14px;
+  border-radius: 10px;
+  overflow-x: auto;
+  white-space: pre;
+  margin-bottom: 12px;
+  border: 1px solid #334155;
+}
+
+.dojo-hint-wrap {
+  margin-bottom: 12px;
+}
+
+.dojo-hint-btn {
+  appearance: none;
+  background: #f1f5f9;
+  border: 1px dashed #94a3b8;
+  color: var(--dojo-navy-mid);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+
+.dojo-hint-body {
+  margin-top: 8px;
+  background: var(--dojo-amber-soft);
+  border: 1px solid #fde68a;
+  color: #78350f;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+}
+
+/* 4択ボタン（片手で押しやすい最小高さ56px） */
+.dojo-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dojo-choice-btn {
+  appearance: none;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--dojo-border);
+  background: #ffffff;
+  color: var(--dojo-navy);
+  font-size: 0.94rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: transform 0.08s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.dojo-choice-btn:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.dojo-choice-btn:hover:not(:disabled) {
+  border-color: var(--dojo-sky);
+  background: var(--dojo-sky-soft);
+}
+
+.dojo-choice-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #e2e8f0;
+  color: var(--dojo-navy);
+  font-size: 0.85rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.dojo-choice-btn.correct {
+  background: var(--dojo-emerald-soft);
+  border-color: var(--dojo-emerald);
+  color: #065f46;
+}
+
+.dojo-choice-btn.correct .dojo-choice-num {
+  background: var(--dojo-emerald);
+  color: #ffffff;
+}
+
+.dojo-choice-btn.wrong {
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
+}
+
+.dojo-choice-btn.wrong .dojo-choice-num {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+/* 解答後フィードバック */
+.dojo-feedback {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 2px dashed var(--dojo-border);
+}
+
+.dojo-result-banner {
+  border-radius: 10px;
+  padding: 11px 14px;
+  font-weight: 800;
+  font-size: 0.96rem;
+  margin-bottom: 12px;
+}
+
+.dojo-result-banner.ok {
+  background: var(--dojo-emerald-soft);
+  border: 1.5px solid var(--dojo-emerald);
+  color: #065f46;
+}
+
+.dojo-result-banner.ng {
+  background: var(--dojo-amber-soft);
+  border: 1.5px solid var(--dojo-amber);
+  color: #92400e;
+}
+
+.dojo-explanation {
+  background: var(--dojo-bg);
+  border: 1px solid var(--dojo-border);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  margin-bottom: 12px;
+}
+
+.dojo-source-link {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--dojo-sky);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.dojo-confidence-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.dojo-conf-btn {
+  appearance: none;
+  min-height: 46px;
+  border: 1.5px solid var(--dojo-border);
+  border-radius: 10px;
+  background: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 6px 4px;
+}
+
+.dojo-conf-btn.active {
+  background: var(--dojo-navy);
+  color: #ffffff;
+  border-color: var(--dojo-amber);
+}
+
+.dojo-note-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.dojo-note-input {
+  flex: 1;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--dojo-border);
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+
+.dojo-next-btn {
+  width: 100%;
+  min-height: 50px;
+  background: var(--dojo-sky);
+  color: #ffffff;
+  border: none;
+  border-radius: 12px;
+  font-size: 0.96rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* 画面②：履歴＆正答率 */
+.dojo-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.dojo-kpi {
+  background: #ffffff;
+  border: 1px solid var(--dojo-border);
+  border-radius: 12px;
+  padding: 12px 8px;
+  text-align: center;
+}
+
+.dojo-kpi-label {
+  font-size: 0.74rem;
+  color: #64748b;
+  font-weight: 700;
+}
+
+.dojo-kpi-val {
+  font-size: 1.35rem;
+  font-weight: 900;
+  color: var(--dojo-navy);
+  margin-top: 2px;
+}
+
+.dojo-kpi-val.accent {
+  color: var(--dojo-sky);
+}
+
+.dojo-kpi-val.streak {
+  color: var(--dojo-amber-dark);
+}
+
+.dojo-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dojo-step-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dojo-step-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.dojo-bar-track {
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.dojo-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--dojo-sky), var(--dojo-amber));
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.dojo-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dojo-history-item {
+  border: 1px solid var(--dojo-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #ffffff;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.dojo-history-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.dojo-history-meta {
+  font-size: 0.75rem;
+  color: #64748b;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dojo-history-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--dojo-navy);
+  margin-top: 2px;
+}
+
+.dojo-history-note {
+  font-size: 0.78rem;
+  color: var(--dojo-sky);
+  margin-top: 3px;
+}
+
+/* 画面③：引越し・設定 */
+.dojo-textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 10px;
+  border: 1.5px solid var(--dojo-border);
+  border-radius: 10px;
+  font-family: var(--dojo-mono);
+  font-size: 0.78rem;
+  margin-bottom: 10px;
+}
+
+.dojo-btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dojo-inline-confirm {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.85rem;
+}
