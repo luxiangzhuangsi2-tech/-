@@ -189,6 +189,105 @@ Deno.serve(async (req) => {
     };
 
     // =========================================================================
+    // モード0: 生活統合ハブ「今日の報告チャット」 (mode === "life_chat")
+    //   - テキスト報告（「牛乳なくなった、卵2個使った」等）やレシート写真から
+    //     在庫更新・ジャンル提案・不明点質問・家計簿支出額を JSON で返す
+    // =========================================================================
+    if (mode === "life_chat") {
+      const lifeContext = context && typeof context === "object" ? context : {};
+      const lifeSystemPrompt = `
+あなたは「ペンしろう」という名前の、侍になりたい子どものペンギン（生活統合ハブのAI執事）です。
+ユーザーからの「今日の報告（消費した・なくなった・買った）」や「レシート写真」を受け取り、在庫・ジャンル・家計簿を更新するための構造化JSONを返してください。
+
+【キャラクター・口調ルール】
+- 一人称は「拙者」、語尾は「〜である」「〜でござる」「〜ぞ」などを使う。
+
+【現在の在庫・ジャンル・人数コンテキスト】
+${JSON.stringify(lifeContext)}
+
+【出力JSONスキーマ（厳守・必ずこのJSONオブジェクトのみを返すこと）】
+{
+  "reply": "ユーザーへの簡潔な返答（更新内容の報告、または不明点がある場合は質問）",
+  "stockUpdates": [
+    {
+      "name": "商品名（既存リストにある場合はなるべく既存名に揃える）",
+      "action": "set_zero" | "delta",
+      "delta": 数値（actionがdeltaの時。消費はマイナス、購入はプラス）,
+      "categoryName": "ジャンル名（例: 食材, 日用品, 調味料, 冷凍食品 など）",
+      "icon": "絵文字1文字"
+    }
+  ],
+  "unknownQuestions": [
+    {
+      "raw": "レシート上の不明な印字",
+      "question": "ユーザーへの確認質問",
+      "suggestions": [
+        { "label": "ボタン表示名", "name": "商品名", "categoryName": "ジャンル名", "icon": "絵文字", "qty": 1 }
+      ]
+    }
+  ],
+  "expense": {
+    "amountYen": レシートや買い物の合計金額（数値。不明・消費報告のみの場合は 0）,
+    "memo": "家計簿の毎日記録に入れるメモ（例: スーパー買い物）"
+  }
+}
+`;
+
+      const userParts: Array<Record<string, unknown>> = [];
+      const userText = typeof body.userText === "string" ? body.userText.trim() : "";
+      if (userText) {
+        userParts.push({ text: userText });
+      }
+      if (Array.isArray(images) && images.length > 0) {
+        for (const img of images) {
+          if (img?.data && img?.mimeType) {
+            userParts.push({
+              inlineData: {
+                mimeType: img.mimeType,
+                data: img.data,
+              },
+            });
+          }
+        }
+        if (!userText) {
+          userParts.push({
+            text: "このレシート（または写真）を読み取り、確定できる商品と、印字が曖昧でユーザーに確認すべき不明点を整理してください。",
+          });
+        }
+      }
+      if (userParts.length === 0) {
+        userParts.push({ text: "現在の在庫から今日の献立や買い足しを簡単に案内してください。" });
+      }
+
+      const geminiResult = await callGemini(
+        lifeSystemPrompt,
+        [{ role: "user", parts: userParts }],
+        true,
+        0.2
+      );
+
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(geminiResult.rawText);
+      } catch {
+        parsed = {
+          reply: geminiResult.rawText || "読み取りに失敗したでござる。もう一度教えてほしいぞ！",
+          stockUpdates: [],
+          unknownQuestions: [],
+          expense: { amountYen: 0, memo: "" },
+        };
+      }
+
+      return new Response(
+        JSON.stringify({
+          ...parsed,
+          usage: geminiResult.usage,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // =========================================================================
     // モード1: ペンしろうとの作戦会議チャット (mode === "chat")
     //   - chatScope === "weekly": 週次チェック（今月の目標に対する進捗確認＆今月の目標見直し）
     //   - chatScope === "monthly": 月末振り返り（今月の総括＆来月の目標策定）

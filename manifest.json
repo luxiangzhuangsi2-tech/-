@@ -1,0 +1,17 @@
+{
+  "name": "マイ・ライフハブ（家計簿＋生活統合）",
+  "short_name": "ライフハブ",
+  "description": "スマホからチャット＆写真で家計簿・おうち在庫・4人分夕飯献立をまとめて管理",
+  "start_url": "./index.html?view=hub",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

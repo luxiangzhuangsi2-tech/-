@@ -234,4 +234,25 @@ test.describe("家計簿アプリ E2Eテスト", () => {
     await expect(page.locator("#tab-rules")).toContainText("自分用お金の憲法");
     await expect(page.locator("#tab-rules")).toContainText("286万円");
   });
+
+  test("生活ハブタブで報告チャット・在庫ジャンル追加・4人分献立が動作すること", async ({ page }) => {
+    await enableLocalMode(page);
+    await page.goto("/?view=hub");
+
+    // ?view=hub で生活ハブタブが自動表示されること
+    await expect(page.locator("#tab-life-hub")).toHaveClass(/active/);
+
+    // 報告チャットへ移動してクイック送信
+    await page.click('.lh-subnav-btn[data-subview="chat"]');
+    await page.click('[data-lh-quick-chat="牛乳なくなった、卵2個使った"]');
+    await expect(page.locator("#lh-chat-messages")).toContainText("牛乳 → 0");
+    await expect(page.locator("#lh-chat-messages")).toContainText("卵 を -2");
+
+    // 在庫・献立ビューでジャンル追加と4人分表示を確認
+    await page.click('.lh-subnav-btn[data-subview="life"]');
+    await expect(page.locator("#lh-stat-dinner-label")).toContainText("4人分");
+    await page.fill("#lh-new-genre-name", "飲み物");
+    await page.click('#lh-add-genre-form button[type="submit"]');
+    await expect(page.locator("#lh-genre-pills")).toContainText("飲み物");
+  });
 });

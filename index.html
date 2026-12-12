@@ -7,7 +7,12 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>長期家計分析・資産推移Webアプリ</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <meta name="theme-color" content="#2563eb">
   <link rel="stylesheet" href="style.css?v=20261206-2">
+  <link rel="stylesheet" href="life-hub.css?v=20261212-1">
   <!-- Chart.js CDN（グラフ描画用） -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <!-- Supabase JS SDK CDN（クラウドDB同期用） -->
@@ -66,6 +71,7 @@
         <button class="tab-btn" data-tab="entry">📝 月次入力</button>
         <button class="tab-btn" data-tab="ai">🤖 AI分析</button>
         <button class="tab-btn" data-tab="rules">⚙️ 設定</button>
+        <button class="tab-btn" data-tab="life-hub">🏠 生活ハブ</button>
       </div>
     </nav>
 
@@ -1064,6 +1070,234 @@
             </div>
           </div>
         </div>
+
+        <!-- 生活ハブ・献立・連携設定 -->
+        <div class="card" style="margin-top: 18px;">
+          <div class="card-header">
+            <h2>🏠 生活ハブ・献立・連携設定</h2>
+          </div>
+          <div class="lh-setting-row">
+            <div>
+              <strong>👨‍👩‍👧‍👦 夕飯の基本人数</strong>
+              <div class="lh-stock-meta" id="lh-setting-servings-desc">アプリを開いた時の初期値（現在は4人分）</div>
+            </div>
+            <select id="lh-setting-servings" style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px;">
+              <option value="1">1人分</option>
+              <option value="2">2人分</option>
+              <option value="3">3人分</option>
+              <option value="4">4人分（基本）</option>
+              <option value="5">5人分</option>
+              <option value="6">6人分</option>
+            </select>
+          </div>
+          <div class="lh-setting-row">
+            <div>
+              <strong>💰 レシートAI → 家計簿「毎日記録」自動連携</strong>
+              <div class="lh-stock-meta">レシート登録時に合計金額を支出として自動記録する</div>
+            </div>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input type="checkbox" id="lh-setting-sync"> 有効にする
+            </label>
+          </div>
+          <div class="lh-setting-row" style="border-bottom:none;">
+            <div>
+              <strong>🏷️ 登録済み在庫ジャンル</strong>
+              <div class="lh-stock-meta" id="lh-setting-genres">-</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==========================================
+           タブ6: 生活統合ハブ（PWA・今日の報告チャット・在庫＆献立）
+           ========================================== -->
+      <section id="tab-life-hub" class="tab-content">
+        <div class="lh-subnav">
+          <button type="button" class="lh-subnav-btn active" data-subview="portal">🏠 トップページ</button>
+          <button type="button" class="lh-subnav-btn" data-subview="chat">💬 今日の報告チャット</button>
+          <button type="button" class="lh-subnav-btn" data-subview="life">🍳 おうち在庫・献立</button>
+        </div>
+
+        <!-- サブビュー1：トップページ -->
+        <div class="lh-subview" data-subview="portal">
+          <div class="section-header">
+            <h2>🏠 マイ・ライフハブ（今日はどれを使う？）</h2>
+          </div>
+
+          <div class="lh-summary-bar">
+            <div class="lh-stat-card">
+              <div class="lh-stat-label">🌙 今日の消費振り返り</div>
+              <div class="lh-stat-value" id="lh-portal-review">まだ</div>
+            </div>
+            <div class="lh-stat-card">
+              <div class="lh-stat-label">🛒 買い足し必要（在庫切れ）</div>
+              <div class="lh-stat-value warn" id="lh-portal-buy">0品</div>
+            </div>
+            <div class="lh-stat-card">
+              <div class="lh-stat-label" id="lh-portal-dinner-label">👨‍👩‍👧‍👦 夕飯設定（4人分）</div>
+              <div class="lh-stat-value ok" id="lh-portal-dinner">0品作れる</div>
+            </div>
+            <div class="lh-stat-card">
+              <div class="lh-stat-label">💰 今日のハブ連携額</div>
+              <div class="lh-stat-value" id="lh-portal-kakeibo">¥0</div>
+            </div>
+          </div>
+
+          <div class="lh-portal-grid">
+            <button type="button" class="lh-portal-card" data-lh-go-sub="chat">
+              <span class="lh-portal-icon">💬</span>
+              <span class="lh-portal-title">今日の報告チャット（写真OK）</span>
+              <span class="lh-portal-desc">「牛乳なくなった」と話すか、レシート写真を送るだけ！在庫・ジャンル・家計簿へ自動連携します。</span>
+              <span class="lh-badge ok">おすすめ入り口</span>
+            </button>
+
+            <button type="button" class="lh-portal-card" data-lh-go-sub="life">
+              <span class="lh-portal-icon">🍳</span>
+              <span class="lh-portal-title">おうち在庫・買い物・夕飯献立</span>
+              <span class="lh-portal-desc">ジャンル別の在庫一覧、手入力・ボタンでの増減、基本4人分の夕飯メニュー提案を確認できます。</span>
+              <span class="lh-badge warn" id="lh-portal-badge-buy">買い足しチェック</span>
+            </button>
+
+            <button type="button" class="lh-portal-card" data-lh-go-tab="dashboard">
+              <span class="lh-portal-icon">💰</span>
+              <span class="lh-portal-title">家計簿・年次＆Wealth Day</span>
+              <span class="lh-portal-desc">自由の月数・純資産・毎月の収支推移を確認します。</span>
+              <span class="lh-badge">既存機能</span>
+            </button>
+
+            <button type="button" class="lh-portal-card" data-lh-go-tab="daily">
+              <span class="lh-portal-icon">📅</span>
+              <span class="lh-portal-title">毎日記録（現金・無駄遣い）</span>
+              <span class="lh-portal-desc">日々の支出記録を確認・編集します（レシート連携額もここに入ります）。</span>
+              <span class="lh-badge">既存機能</span>
+            </button>
+
+            <button type="button" class="lh-portal-card" data-lh-go-tab="rules">
+              <span class="lh-portal-icon">⚙️</span>
+              <span class="lh-portal-title">設定（家計簿 ＋ 生活ハブ）</span>
+              <span class="lh-portal-desc">固定費マスタ・独自ルール・JSONバックアップに加え、基本人数や連携設定を管理します。</span>
+              <span class="lh-badge">設定</span>
+            </button>
+
+            <div class="lh-portal-card future">
+              <span class="lh-portal-icon">✨</span>
+              <span class="lh-portal-title">今後追加予定（第2弾以降）</span>
+              <span class="lh-portal-desc">姿勢・1分運動、脱スマホ集中、大人の常識・マナー・法律ポケット辞典を順次追加予定。</span>
+              <span class="lh-badge future">準備中</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- サブビュー2：今日の報告チャット -->
+        <div class="lh-subview" data-subview="chat" hidden>
+          <div class="section-header">
+            <h2>💬 今日の報告チャット（写真・Gemini連携）</h2>
+            <button type="button" class="lh-btn-mini" data-lh-go-sub="life">🍳 在庫・献立を見る</button>
+          </div>
+          <div class="card">
+            <p class="lh-stock-meta" style="margin-bottom:8px;">
+              「牛乳なくなった」「卵2個使った」と送るか、レシート写真を送ってください。ログイン中は Gemini AI が自動で解析し、在庫・ジャンル・家計簿へ反映します！
+            </p>
+            <div class="lh-chips">
+              <button type="button" class="lh-chip-btn" data-lh-quick-chat="牛乳なくなった、卵2個使った">💬 「牛乳なくなった、卵2個使った」</button>
+              <button type="button" class="lh-chip-btn" data-lh-quick-chat="マヨネーズと冷凍うどん買った">💬 「マヨネーズと冷凍うどん買った」</button>
+              <button type="button" class="lh-chip-btn" id="lh-btn-sample-receipt">🧾 レシート写真を送る（サンプル）</button>
+            </div>
+            <div class="lh-chat-box" id="lh-chat-messages"></div>
+            <div id="lh-chat-receipt-box" hidden style="margin-bottom:10px;"></div>
+            <form id="lh-chat-form" class="lh-chat-form">
+              <label class="lh-btn-mini" title="レシート写真などを添付">
+                📸 写真
+                <input type="file" id="lh-chat-file" accept="image/*" capture="environment" style="display:none;">
+              </label>
+              <input type="text" id="lh-chat-input" placeholder="例：食器用洗剤なくなった / 鶏もも肉2枚買った">
+              <button type="submit" class="lh-btn-mini primary">送信</button>
+            </form>
+            <div id="lh-chat-error" class="lh-error" hidden></div>
+          </div>
+        </div>
+
+        <!-- サブビュー3：おうち在庫・買い物・夕飯献立 -->
+        <div class="lh-subview" data-subview="life" hidden>
+          <div class="section-header">
+            <h2>🍳 おうち在庫・買い物・夕飯献立</h2>
+            <button type="button" class="btn btn-primary" id="lh-btn-complete-review">🌙 今日の振り返りを完了にする</button>
+          </div>
+
+          <div class="lh-summary-bar">
+            <div class="lh-stat-card">
+              <div class="lh-stat-label">🌙 今日の消費振り返り</div>
+              <div class="lh-stat-value" id="lh-stat-review">まだ（0回操作）</div>
+            </div>
+            <div class="lh-stat-card">
+              <div class="lh-stat-label">📦 今家にある在庫</div>
+              <div class="lh-stat-value" id="lh-stat-stock">0品</div>
+            </div>
+            <div class="lh-stat-card">
+              <div class="lh-stat-label">🛒 買い足し必要</div>
+              <div class="lh-stat-value warn" id="lh-stat-buy">0品</div>
+            </div>
+            <div class="lh-stat-card">
+              <div class="lh-stat-label" id="lh-stat-dinner-label">🍳 4人分すぐ作れる</div>
+              <div class="lh-stat-value ok" id="lh-stat-dinner">0品</div>
+            </div>
+          </div>
+
+          <div class="lh-grid">
+            <section class="card">
+              <div class="card-header">
+                <h3>🌙 1. 在庫チェック（ジャンル別）</h3>
+              </div>
+              <div class="lh-filter-pills" id="lh-genre-pills"></div>
+              <form id="lh-add-genre-form" style="display:flex; gap:6px; margin-bottom:10px;">
+                <input type="text" id="lh-new-genre-name" placeholder="＋ 新ジャンル（例：冷凍食品）" style="flex:1; padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.82rem;">
+                <button type="submit" class="lh-btn-mini">ジャンル追加</button>
+              </form>
+              <div id="lh-add-genre-error" class="lh-error" hidden></div>
+              <div class="lh-stock-list" id="lh-stock-list"></div>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <h3>🛒 2. 買ったもの補充 ＆ 買い物リスト</h3>
+              </div>
+              <div class="lh-chips" id="lh-quick-chips"></div>
+              <form id="lh-add-item-form" class="lh-inline-form">
+                <input type="text" id="lh-new-item-name" placeholder="例：豚バラ肉、柔軟剤">
+                <select id="lh-new-item-cat"></select>
+                <button type="submit" class="lh-btn-mini primary">＋ 買った</button>
+              </form>
+              <div id="lh-add-item-error" class="lh-error" hidden></div>
+              <hr style="margin:14px 0; border:none; border-top:1px solid #e2e8f0;">
+              <h4 style="font-size:0.92rem; margin-bottom:8px;">📝 自動買い物リスト（在庫切れ）</h4>
+              <div class="lh-stock-list" id="lh-shopping-list" style="max-height:210px;"></div>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <h3>🍳 3. 夕飯メニュー提案</h3>
+              </div>
+              <div class="lh-servings-bar">
+                <span style="font-size:0.82rem; font-weight:700;">👨‍👩‍👧‍👦 作る人数：</span>
+                <button type="button" class="lh-serving-btn" data-servings="1">1人分</button>
+                <button type="button" class="lh-serving-btn" data-servings="2">2人分</button>
+                <button type="button" class="lh-serving-btn" data-servings="3">3人分</button>
+                <button type="button" class="lh-serving-btn active" data-servings="4">4人分(基本)</button>
+                <button type="button" class="lh-serving-btn" data-servings="5">5人分</button>
+                <button type="button" class="lh-serving-btn" data-servings="6">6人分</button>
+              </div>
+              <div style="margin-bottom:10px;">
+                <select id="lh-dinner-mood" style="width:100%; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px;">
+                  <option value="all">気分：おまかせ</option>
+                  <option value="quick">⚡ 15分以内でサッと</option>
+                  <option value="hearty">🍖 ガッツリ食べたい</option>
+                  <option value="light">🥗 さっぱり・軽め</option>
+                </select>
+              </div>
+              <div id="lh-dinner-list"></div>
+            </section>
+          </div>
+        </div>
       </section>
     </main>
   </div>
@@ -1073,5 +1307,6 @@
 
   <script src="kakeibo-logic.js?v=20261206-2"></script>
   <script src="app.js?v=20261206-2"></script>
+  <script src="life-hub.js?v=20261212-1"></script>
 </body>
 </html>
